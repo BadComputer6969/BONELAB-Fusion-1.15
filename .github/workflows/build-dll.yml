@@ -1,0 +1,140 @@
+name: Build LabFusion DLL
+
+# Builds the LabFusion code mod (LabFusion.dll + LabFusionUpdater.dll).
+#
+# Required repository secret:
+#   BONELAB_REFS_URL   Private download URL for a zip of the reference
+#                      assemblies from a BONELAB install with MelonLoader
+#                      installed and run at least once. The zip must contain
+#                      a MelonLoader folder with at least:
+#                        MelonLoader/Il2CppAssemblies/*.dll
+#                        MelonLoader/net6/0Harmony.dll
+#                        MelonLoader/net6/Newtonsoft.Json.dll
+#                      (zip either the BONELAB folder contents or a folder
+#                      containing MelonLoader - both layouts are handled.)
+# Optional repository secret:
+#   BONELAB_REFS_TOKEN Bearer token sent as an Authorization header when
+#                      downloading BONELAB_REFS_URL, if the host needs one.
+#
+# Do not commit the reference assemblies to this public repository.
+
+on:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: Build configuration
+        type: choice
+        options:
+          - Release
+          - Debug
+        default: Release
+
+permissions:
+  contents: read
+
+jobs:
+  build-dll:
+    name: Build LabFusion.dll (${{ inputs.configuration }})
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CONFIGURATION: ${{ inputs.configuration }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 6
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 6.0.x
+
+      - name: Download BONELAB reference assemblies
+        shell: pwsh
+        env:
+          BONELAB_REFS_URL: ${{ secrets.BONELAB_REFS_URL }}
+          BONELAB_REFS_TOKEN: ${{ secrets.BONELAB_REFS_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:BONELAB_REFS_URL)) {
+            Write-Error "Missing repository secret BONELAB_REFS_URL. See the header of .github/workflows/build-dll.yml for what the zip must contain."
+            exit 1
+          }
+          $zipPath = Join-Path $env:RUNNER_TEMP "bonelab-refs.zip"
+          $extractPath = Join-Path $env:RUNNER_TEMP "bonelab-refs"
+          $headers = @{}
+          if (-not [string]::IsNullOrWhiteSpace($env:BONELAB_REFS_TOKEN)) {
+            $headers["Authorization"] = "Bearer $env:BONELAB_REFS_TOKEN"
+          }
+          Invoke-WebRequest -Uri $env:BONELAB_REFS_URL -Headers $headers -OutFile $zipPath
+          Expand-Archive -Path $zipPath -DestinationPath $extractPath -Force
+
+          $il2cpp = Get-ChildItem -Path $extractPath -Directory -Recurse -Filter "Il2CppAssemblies" |
+            Where-Object { $_.Parent.Name -eq "MelonLoader" } |
+            Select-Object -First 1
+          if (-not $il2cpp) {
+            Write-Error "BONELAB_REFS_URL zip does not contain MelonLoader/Il2CppAssemblies. Zip the BONELAB folder contents (or a folder containing MelonLoader) from an install with MelonLoader run at least once."
+            exit 1
+          }
+          $bonelabDir = $il2cpp.Parent.Parent.FullName
+          foreach ($required in @(
+            "MelonLoader\Il2CppAssemblies\Assembly-CSharp.dll",
+            "MelonLoader\net6\0Harmony.dll",
+            "MelonLoader\net6\Newtonsoft.Json.dll"
+          )) {
+            if (-not (Test-Path (Join-Path $bonelabDir $required))) {
+              Write-Error "Reference assemblies zip is missing $required"
+              exit 1
+            }
+          }
+          "BONELAB_DIR=$bonelabDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "BONELAB_DIR set to $bonelabDir"
+
+      # Support modules first: their post-build step copies each DLL into
+      # LabFusion/SupportModules, and LabFusion embeds them as resources.
+      - name: Build support modules
+        shell: pwsh
+        run: |
+          $projects = @(
+            "BonelabSupport\BonelabSupport.csproj",
+            "SteamSupport\SteamSupport.csproj",
+            "EpicSupport\EpicSupport.csproj",
+            "DedicatedServerSupport\DedicatedServerSupport.csproj"
+          )
+          foreach ($project in $projects) {
+            Write-Host "=== Building $project ==="
+            dotnet build $project -c $env:CONFIGURATION
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Build LabFusion and updater
+        shell: pwsh
+        run: |
+          dotnet build "LabFusion\LabFusion.csproj" -c $env:CONFIGURATION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build "LabFusionUpdater\LabFusionUpdater.csproj" -c $env:CONFIGURATION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Collect artefacts
+        shell: pwsh
+        run: |
+          $outDir = Join-Path $env:GITHUB_WORKSPACE "artefacts"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $files = @(
+            "LabFusion\bin\$env:CONFIGURATION\net6.0\LabFusion.dll",
+            "LabFusionUpdater\bin\$env:CONFIGURATION\net6.0\LabFusionUpdater.dll"
+          )
+          foreach ($file in $files) {
+            if (-not (Test-Path $file)) {
+              Write-Error "Expected build output not found: $file"
+              exit 1
+            }
+            Copy-Item $file $outDir
+          }
+          Copy-Item "LabFusion\SupportModules\*.dll" $outDir
+          Get-ChildItem $outDir | Format-Table Name, Length
+
+      - name: Upload LabFusion DLL artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LabFusion-DLL-${{ inputs.configuration }}
+          path: artefacts/
+          if-no-files-found: error
