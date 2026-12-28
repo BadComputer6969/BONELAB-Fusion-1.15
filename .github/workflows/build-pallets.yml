@@ -1,0 +1,103 @@
+name: Build Fusion Content + Cosmetics pallets
+
+# Packs the Fusion Content and Fusion Cosmetics Marrow pallets from the
+# Unity project at LabFusion/FusionBundles (Unity 2021.3.16f1, Marrow
+# SDK 1.2.0), for PC (StandaloneWindows64) and Quest (Android).
+# Output lands in LabFusion/FusionBundles/BuiltPallets/<platform>/ and is
+# uploaded as one artefact per platform.
+#
+# Runs on a SELF-HOSTED Windows runner so it uses the Unity licence
+# already activated on that machine - no Unity secrets needed.
+# Runner requirements:
+#   - GitHub Actions self-hosted runner registered for this repository
+#     (Settings > Actions > Runners > New self-hosted runner), running
+#     when you start this workflow. Default labels are enough.
+#   - Unity 2021.3.16f1 installed via Unity Hub with a licence activated,
+#     including the Android Build Support module (with Android SDK & NDK
+#     Tools and OpenJDK) and Windows Build Support (IL2CPP).
+#   - Unity editor path: auto-detected at the default Hub location
+#     C:\Program Files\Unity\Hub\Editor\2021.3.16f1\Editor\Unity.exe
+#     If yours is elsewhere, set a repository variable UNITY_PATH
+#     (Settings > Secrets and variables > Actions > Variables) to the
+#     full path of Unity.exe.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-pallets:
+    name: Pack pallets (${{ matrix.targetPlatform }})
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        targetPlatform:
+          - StandaloneWindows64
+          - Android
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+          # Keep the Unity Library folder between runs on this machine so
+          # repeat packs do not reimport the whole project.
+          clean: false
+
+      - name: Pack Fusion Content + Fusion Cosmetics
+        shell: pwsh
+        env:
+          UNITY_PATH: ${{ vars.UNITY_PATH }}
+          TARGET_PLATFORM: ${{ matrix.targetPlatform }}
+        run: |
+          $unity = $env:UNITY_PATH
+          if ([string]::IsNullOrWhiteSpace($unity)) {
+            $unity = "C:\Program Files\Unity\Hub\Editor\2021.3.16f1\Editor\Unity.exe"
+          }
+          if (-not (Test-Path $unity)) {
+            Write-Error "Unity 2021.3.16f1 not found at '$unity'. Install it via Unity Hub, or set the UNITY_PATH repository variable to your Unity.exe path."
+            exit 1
+          }
+          $projectPath = Join-Path $env:GITHUB_WORKSPACE "LabFusion\FusionBundles"
+          $logPath = Join-Path $env:RUNNER_TEMP "unity-pack-$env:TARGET_PLATFORM.log"
+          Write-Host "Packing pallets for $env:TARGET_PLATFORM with $unity"
+          & $unity -batchmode -nographics `
+            -projectPath $projectPath `
+            -executeMethod LabFusion.Build.FusionPalletBuild.PackAll `
+            -fusionBuildTarget $env:TARGET_PLATFORM `
+            -logFile $logPath
+          $exitCode = $LASTEXITCODE
+          if (Test-Path $logPath) {
+            Write-Host "===== Unity log (tail) ====="
+            Get-Content $logPath -Tail 200
+          }
+          if ($exitCode -ne 0) {
+            Write-Error "Unity pallet pack failed with exit code $exitCode. Full log: $logPath"
+            exit $exitCode
+          }
+
+      - name: Check packed pallets exist
+        shell: pwsh
+        env:
+          TARGET_PLATFORM: ${{ matrix.targetPlatform }}
+        run: |
+          $base = Join-Path $env:GITHUB_WORKSPACE "LabFusion\FusionBundles\BuiltPallets\$env:TARGET_PLATFORM"
+          foreach ($pallet in @("Lakatrazz.FusionContent", "Lakatrazz.FusionCosmetics")) {
+            $folder = Join-Path $base $pallet
+            if (-not (Test-Path $folder)) {
+              Write-Error "Packed pallet not found: $folder"
+              exit 1
+            }
+            Write-Host $folder
+            Get-ChildItem $folder -Recurse -File | Select-Object -First 50 -ExpandProperty FullName
+          }
+
+      - name: Upload pallets artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fusion-Pallets-${{ matrix.targetPlatform }}
+          path: LabFusion/FusionBundles/BuiltPallets/${{ matrix.targetPlatform }}/
+          if-no-files-found: error
