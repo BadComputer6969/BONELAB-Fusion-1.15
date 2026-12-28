@@ -1,6 +1,8 @@
-﻿using LabFusion.Network.Serialization;
+﻿using LabFusion.Entities;
+using LabFusion.Moderation;
+using LabFusion.Network.Serialization;
+using LabFusion.Permissions;
 using LabFusion.Player;
-using LabFusion.Representation;
 using LabFusion.Senders;
 
 namespace LabFusion.Network;
@@ -17,7 +19,7 @@ public enum PermissionCommandType
 public class PermissionCommandRequestData : INetSerializable
 {
     public PermissionCommandType Type;
-    public byte? OtherPlayer;
+    public ClientSmallID? OtherPlayer;
 
     public void Serialize(INetSerializer serializer)
     {
@@ -36,7 +38,7 @@ public class PermissionCommandRequestMessage : NativeMessageHandler
     {
         var data = received.ReadData<PermissionCommandRequestData>();
 
-        var sender = received.Sender;
+        var sender = received.SenderSmallID;
 
         if (!sender.HasValue)
         {
@@ -54,7 +56,7 @@ public class PermissionCommandRequestMessage : NativeMessageHandler
             otherPlayer = PlayerIDManager.GetPlayerID(data.OtherPlayer.Value);
         }
 
-        FusionPermissions.FetchPermissionLevel(playerID, out var level, out _);
+        var level = PlayerPermissions.GetPermissionLevel(playerID.PlatformID);
 
         switch (data.Type)
         {
@@ -66,9 +68,9 @@ public class PermissionCommandRequestMessage : NativeMessageHandler
                     return;
                 }
 
-                if (otherPlayer != null && FusionPermissions.HasSufficientPermissions(level, LobbyInfoManager.LobbyInfo.Kicking))
+                if (otherPlayer != null && PermissionManager.IsSufficient(level, LobbyInfoManager.LobbyInfo.Kicking))
                 {
-                    NetworkHelper.KickUser(otherPlayer);
+                    ModerationManager.Kick(otherPlayer.PlatformID);
                 }
                 break;
             case PermissionCommandType.BAN:
@@ -77,27 +79,27 @@ public class PermissionCommandRequestMessage : NativeMessageHandler
                     return;
                 }
 
-                if (otherPlayer != null && FusionPermissions.HasSufficientPermissions(level, LobbyInfoManager.LobbyInfo.Banning))
+                if (otherPlayer != null && PermissionManager.IsSufficient(level, LobbyInfoManager.LobbyInfo.Banning))
                 {
-                    NetworkHelper.BanUser(otherPlayer);
+                    ModerationManager.Ban(otherPlayer.PlatformID);
                 }
                 break;
             case PermissionCommandType.TELEPORT_TO_THEM:
-                if (otherPlayer != null && FusionPermissions.HasSufficientPermissions(level, LobbyInfoManager.LobbyInfo.Teleportation))
+                if (otherPlayer != null && PermissionManager.IsSufficient(level, LobbyInfoManager.LobbyInfo.Teleportation))
                 {
-                    PlayerRepUtilities.TryGetReferences(otherPlayer, out var references);
-
-                    if (references != null && references.IsValid)
-                        PlayerSender.SendPlayerTeleport(playerID, references.RigManager.physicsRig.feet.transform.position);
+                    if (NetworkPlayerManager.TryGetPlayer(otherPlayer.SmallID, out var otherNetPlayer) && otherNetPlayer.NetworkRig.HasRig)
+                    {
+                        PlayerSender.SendPlayerTeleport(playerID.SmallID, otherNetPlayer.NetworkRig.RigRefs.RigManager.physicsRig.feet.transform.position);
+                    }
                 }
                 break;
             case PermissionCommandType.TELEPORT_TO_ME:
-                if (otherPlayer != null && FusionPermissions.HasSufficientPermissions(level, LobbyInfoManager.LobbyInfo.Teleportation))
+                if (otherPlayer != null && PermissionManager.IsSufficient(level, LobbyInfoManager.LobbyInfo.Teleportation))
                 {
-                    PlayerRepUtilities.TryGetReferences(playerID, out var references);
-
-                    if (references != null && references.IsValid)
-                        PlayerSender.SendPlayerTeleport(otherPlayer, references.RigManager.physicsRig.feet.transform.position);
+                    if (NetworkPlayerManager.TryGetPlayer(playerID.SmallID, out var player) && player.NetworkRig.HasRig)
+                    {
+                        PlayerSender.SendPlayerTeleport(otherPlayer.SmallID, player.NetworkRig.RigRefs.RigManager.physicsRig.feet.transform.position);
+                    }
                 }
                 break;
         }

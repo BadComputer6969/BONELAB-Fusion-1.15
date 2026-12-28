@@ -1,4 +1,6 @@
-﻿using LabFusion.Player;
+﻿using LabFusion.Extensions;
+using LabFusion.Network;
+using LabFusion.Player;
 using LabFusion.Utilities;
 
 namespace LabFusion.Entities;
@@ -12,11 +14,9 @@ public delegate void NetworkEntityPlayerDelegate(NetworkEntity entity, PlayerID 
 /// </summary>
 public sealed class NetworkEntity : INetworkRegistrable, INetworkOwnable
 {
-    private ushort _id = 0;
-    private ushort _queueID = 0;
+    private NetworkEntityID _id = NetworkEntityID.Empty;
 
     private bool _isRegistered = false;
-    private bool _isQueued = false;
     private bool _isDestroyed = false;
 
     private bool _isOwnerLocked = false;
@@ -26,22 +26,12 @@ public sealed class NetworkEntity : INetworkRegistrable, INetworkOwnable
     /// <summary>
     /// The identifier for this entity.
     /// </summary>
-    public ushort ID => _id;
-
-    /// <summary>
-    /// If the entity has not been registered yet and is waiting for an ID from the server, a queue ID is given.
-    /// </summary>
-    public ushort QueueID => _queueID;
+    public NetworkEntityID ID => _id;
 
     /// <summary>
     /// Whether or not this entity is registered and ready.
     /// </summary>
     public bool IsRegistered => _isRegistered;
-
-    /// <summary>
-    /// Whether or not this entity is waiting for an ID from the server.
-    /// </summary>
-    public bool IsQueued => _isQueued;
 
     /// <summary>
     /// Whether or not this entity has been destroyed and is no longer valid.
@@ -74,71 +64,192 @@ public sealed class NetworkEntity : INetworkRegistrable, INetworkOwnable
     public EntitySource Source { get; set; } = EntitySource.None;
 
     /// <summary>
+    /// Entities that are directly linked to this one. 
+    /// Entities can become linked through specific interactions with each other, such as being welded to one another.
+    /// This allows for ownership to be propagated through linked entities to maintain stability.
+    /// </summary>
+    public IReadOnlyList<NetworkEntity> LinkedEntities => _linkedEntities;
+
+    /// <summary>
+    /// Returns whether any entities have been directly linked to this entity.
+    /// </summary>
+    public bool HasLinkedEntities => LinkedEntities.Count > 0;
+
+    /// <summary>
     /// Invoked when the entity is unregistered.
     /// </summary>
-    public event NetworkEntityDelegate OnEntityUnregistered;
+    public event NetworkEntityDelegate EntityUnregistered;
 
     /// <summary>
     /// Invoked when a Player becomes the entity's new sync owner.
     /// </summary>
-    public NetworkEntityPlayerDelegate OnEntityOwnershipTransfer;
+    public NetworkEntityPlayerDelegate EntityOwnershipTransferred;
 
     /// <summary>
     /// Invoked when a new Player joins the server and the creation of this NetworkEntity needs to be caught up.
     /// </summary>
-    public event NetworkEntityPlayerDelegate OnEntityCreationCatchup;
+    public event NetworkEntityPlayerDelegate EntityCreationCatchingUp;
 
     /// <summary>
     /// Invoked on the entity owner's end when a Player finishes creating this NetworkEntity and needs its data to be caught up.
     /// </summary>
-    public event NetworkEntityPlayerDelegate OnEntityDataCatchup;
+    public event NetworkEntityPlayerDelegate EntityDataCatchingUp;
 
     private NetworkEntityDelegate _registeredCallback = null;
 
-    private readonly List<byte> _dataCaughtUpPlayers = new();
-    private readonly Dictionary<byte, NetworkEntityPlayerDelegate> _dataCatchupCallbacks = new();
+    private readonly List<ClientSmallID> _dataCaughtUpPlayers = new();
+    private readonly Dictionary<ClientSmallID, NetworkEntityPlayerDelegate> _dataCatchupCallbacks = new();
 
-    private readonly HashSet<IEntityExtender> _extenders = new();
+    private readonly List<IEntityExtender> _extenders = new();
+    private readonly Dictionary<Type, IEntityExtender> _extendersByType = new();
 
+    private bool _isUnregisteringExtenders = false;
+
+    private readonly List<NetworkEntity> _linkedEntities = new();
+
+    public void LinkEntity(NetworkEntity entity)
+    {
+        LinkEntityOneWay(entity);
+        entity.LinkEntityOneWay(this);
+    }
+
+    public void UnlinkEntity(NetworkEntity entity)
+    {
+        UnlinkEntityOneWay(entity);
+        entity.UnlinkEntityOneWay(this);
+    }
+
+    public void UnlinkEntities()
+    {
+        foreach (var entity in LinkedEntities)
+        {
+            entity.UnlinkEntityOneWay(this);
+        }
+
+        UnlinkEntitiesOneWay();
+    }
+
+    private void LinkEntityOneWay(NetworkEntity entity)
+    {
+        if (_linkedEntities.Contains(entity))
+        {
+            return;
+        }
+
+        _linkedEntities.Add(entity);
+    }
+
+    private void UnlinkEntityOneWay(NetworkEntity entity)
+    {
+        _linkedEntities.Remove(entity);
+    }
+
+    private void UnlinkEntitiesOneWay()
+    {
+        _linkedEntities.Clear();
+    }
+
+    /// <summary>
+    /// Connects an extender to this NetworkEntity. 
+    /// If the NetworkEntity is already registered, it will also immediately invoke <see cref="IEntityExtender.OnExtenderRegistered"/>.
+    /// Otherwise, the method will be invoked when the NetworkEntity gets registered.
+    /// </summary>
+    /// <param name="extender"></param>
     public void ConnectExtender(IEntityExtender extender)
     {
+        if (_extenders.Contains(extender))
+        {
+            return;
+        }
+
         _extenders.Add(extender);
+        AddExtenderTypes(extender);
+
+        if (IsRegistered)
+        {
+            RegisterExtender(extender);
+        }
     }
 
+    /// <summary>
+    /// Disconnects an extender from this NetworkEntity.
+    /// If the NetworkEntity is registered, it will immediately invoke <see cref="IEntityExtender.OnExtenderUnregistered"/>.
+    /// Otherwise, it is assumed that the method was already invoked when the NetworkEntity was unregistered before.
+    /// </summary>
+    /// <param name="extender"></param>
     public void DisconnectExtender(IEntityExtender extender)
     {
-        _extenders.Remove(extender);
-    }
-
-    public TExtender GetExtender<TExtender>() where TExtender : IEntityExtender
-    {
-        foreach (var extender in _extenders)
+        if (_isUnregisteringExtenders)
         {
-            if (extender is TExtender result)
-            {
-                return result;
-            }
+            return;
         }
 
-        return default;
-    }
+        bool removed = _extenders.Remove(extender);
 
-    public IEntityExtender GetExtender(Type type)
-    {
-        foreach (var extender in _extenders)
+        if (!removed)
         {
-            if (type.IsAssignableFrom(extender.GetType()))
-            {
-                return extender;
-            }
+            return;
         }
 
-        return null;
+        RemoveExtenderTypes(extender);
+
+        if (IsRegistered)
+        {
+            UnregisterExtender(extender);
+        }
     }
+
+    public TExtender GetExtender<TExtender>() where TExtender : IEntityExtender => _extendersByType.TryGetValue(typeof(TExtender), out var result) ? (TExtender)result : default;
+
+    public IEntityExtender GetExtender(Type type) => _extendersByType.TryGetValue(type, out var result) ? result : default;
+
+    private void AddExtenderTypes(IEntityExtender extender)
+    {
+        var type = extender.GetType();
+
+        _extendersByType[type] = extender;
+
+        foreach (var interfaceType in type.GetInterfaces())
+        {
+            if (IsExtenderTypeInvalid(interfaceType))
+            {
+                continue;
+            }
+
+            _extendersByType[interfaceType] = extender;
+        }
+    }
+
+    private void RemoveExtenderTypes(IEntityExtender extender)
+    {
+        var type = extender.GetType();
+
+        _extendersByType.Remove(type);
+
+        foreach (var interfaceType in type.GetInterfaces())
+        {
+            if (IsExtenderTypeInvalid(interfaceType))
+            {
+                continue;
+            }
+
+            if (_extendersByType.TryGetValue(interfaceType, out var value) && value == extender)
+            {
+                _extendersByType.Remove(type);
+            }
+        }
+    }
+
+    private void RemoveExtenderTypes()
+    {
+        _extendersByType.Clear();
+    }
+
+    private static bool IsExtenderTypeInvalid(Type type) => type == typeof(IEntityExtender) || !typeof(IEntityExtender).IsAssignableFrom(type);
 
     internal void OnPlayerLeft(PlayerID playerID)
     {
-        byte smallID = playerID.SmallID;
+        ClientSmallID smallID = playerID.SmallID;
 
         _dataCaughtUpPlayers.Remove(smallID);
         _dataCatchupCallbacks.Remove(smallID);
@@ -153,9 +264,9 @@ public sealed class NetworkEntity : INetworkRegistrable, INetworkOwnable
     {
         bool caughtUp = false;
 
-        if (OnEntityCreationCatchup != null)
+        if (EntityCreationCatchingUp != null)
         {
-            OnEntityCreationCatchup?.InvokeSafe(this, playerID, "executing OnEntityCreationCatchup");
+            EntityCreationCatchingUp?.InvokeSafe(this, playerID, "executing OnEntityCreationCatchup");
             caughtUp = true;
         }
 
@@ -166,11 +277,11 @@ public sealed class NetworkEntity : INetworkRegistrable, INetworkOwnable
     {
         bool caughtUp = false;
 
-        byte smallID = playerID.SmallID;
+        ClientSmallID smallID = playerID.SmallID;
 
-        if (OnEntityDataCatchup != null)
+        if (EntityDataCatchingUp != null)
         {
-            OnEntityDataCatchup?.InvokeSafe(this, playerID, "executing OnEntityDataCatchup");
+            EntityDataCatchingUp?.InvokeSafe(this, playerID, "executing OnEntityDataCatchup");
             caughtUp = true;
         }
 
@@ -221,7 +332,7 @@ public sealed class NetworkEntity : INetworkRegistrable, INetworkOwnable
         }
         else
         {
-            byte smallID = playerID.SmallID;
+            ClientSmallID smallID = playerID.SmallID;
 
             if (!_dataCatchupCallbacks.ContainsKey(smallID))
             {
@@ -237,7 +348,7 @@ public sealed class NetworkEntity : INetworkRegistrable, INetworkOwnable
     /// </summary>
     /// <param name="playerID"></param>
     /// <returns></returns>
-    public bool HasDataCaughtUp(PlayerID playerID) => _dataCaughtUpPlayers.Contains(playerID);
+    public bool HasDataCaughtUp(PlayerID playerID) => _dataCaughtUpPlayers.Contains(playerID.SmallID);
 
     /// <summary>
     /// Clears the players that have had data catch up for this NetworkEntity.
@@ -247,42 +358,34 @@ public sealed class NetworkEntity : INetworkRegistrable, INetworkOwnable
         _dataCaughtUpPlayers.Clear();
     }
 
-    public void Queue(ushort queuedId)
+    public void Register(NetworkEntityID id)
     {
-        _queueID = queuedId;
-        _isQueued = true;
-
-        _isRegistered = false;
-        _id = 0;
-    }
-
-    public void Register(ushort id)
-    {
-        _isQueued = false;
-        _queueID = 0;
-
         _isRegistered = true;
         _id = id;
 
         _registeredCallback?.Invoke(this);
         _registeredCallback = null;
+
+        RegisterExtenders();
     }
 
     public void Unregister()
     {
-        _isQueued = false;
-        _queueID = 0;
-
         _isRegistered = false;
-        _id = 0;
+        _id = NetworkEntityID.Empty;
 
         _isDestroyed = true;
 
-        OnEntityUnregistered?.Invoke(this);
+        EntityUnregistered?.Invoke(this);
 
-        OnEntityUnregistered = null;
-        OnEntityCreationCatchup = null;
-        OnEntityDataCatchup = null;
+        UnregisterExtenders();
+        DisconnectExtenders();
+
+        EntityUnregistered = null;
+        EntityCreationCatchingUp = null;
+        EntityDataCatchingUp = null;
+
+        UnlinkEntities();
 
         RemoveOwner();
     }
@@ -304,7 +407,7 @@ public sealed class NetworkEntity : INetworkRegistrable, INetworkOwnable
 
         _ownerID = ownerID;
 
-        OnEntityOwnershipTransfer?.Invoke(this, ownerID);
+        EntityOwnershipTransferred?.Invoke(this, ownerID);
     }
 
     public void RemoveOwner()
@@ -324,7 +427,7 @@ public sealed class NetworkEntity : INetworkRegistrable, INetworkOwnable
 
         _ownerID = null;
 
-        OnEntityOwnershipTransfer?.Invoke(this, null);
+        EntityOwnershipTransferred?.Invoke(this, null);
     }
 
     public void LockOwner()
@@ -335,5 +438,57 @@ public sealed class NetworkEntity : INetworkRegistrable, INetworkOwnable
     public void UnlockOwner()
     {
         _isOwnerLocked = false;
+    }
+
+    private void RegisterExtenders()
+    {
+        var snapshottedExtenders = _extenders.ToArray();
+
+        foreach (var extender in snapshottedExtenders)
+        {
+            RegisterExtender(extender);
+        }
+    }
+
+    private void UnregisterExtenders()
+    {
+        _isUnregisteringExtenders = true;
+
+        foreach (var extender in _extenders)
+        {
+            UnregisterExtender(extender);
+        }
+
+        _isUnregisteringExtenders = false;
+    }
+
+    private void DisconnectExtenders()
+    {
+        _extenders.Clear();
+        RemoveExtenderTypes();
+    }
+
+    private static void RegisterExtender(IEntityExtender extender)
+    {
+        try
+        {
+            extender.OnExtenderRegistered();
+        }
+        catch (Exception e)
+        {
+            FusionLogger.LogException("registering extender", e);
+        }
+    }
+
+    private static void UnregisterExtender(IEntityExtender extender)
+    {
+        try
+        {
+            extender.OnExtenderUnregistered();
+        }
+        catch (Exception e)
+        {
+            FusionLogger.LogException("unregistering extender", e);
+        }
     }
 }

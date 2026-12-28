@@ -1,12 +1,17 @@
-﻿using LabFusion.Exceptions;
-using LabFusion.Player;
-using LabFusion.Utilities;
+﻿using LabFusion.Utilities;
 
 namespace LabFusion.Network;
 
 public abstract class MessageHandler
 {
     public virtual ExpectedReceiverType ExpectedReceiver => ExpectedReceiverType.Both;
+
+    /// <summary>
+    /// Allows this message to be sent by clients that haven't been accepted by the server yet, leaving their PlayerID and ClientSmallID unestablished.
+    /// <para>This should be disabled for most messages, but left enabled for connection messages as the client would not have been authorized by that point.</para>
+    /// <para>Defaults to false.</para>
+    /// </summary>
+    public virtual bool AllowConnectingClients => false;
 
     public Net.NetAttribute[] NetAttributes { get; set; }
 
@@ -81,7 +86,7 @@ public abstract class MessageHandler
     /// <param name="received"></param>
     /// <exception cref="MessageExpectedServerException"></exception>
     /// <exception cref="MessageExpectedClientException"></exception>
-    public void CheckExpectedConditions(ReceivedMessage received)
+    public void CheckExpectedReceiver(ReceivedMessage received)
     {
         bool isServerHandled = received.IsServerHandled;
 

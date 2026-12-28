@@ -1,5 +1,4 @@
-﻿using LabFusion.Utilities;
-using LabFusion.Player;
+﻿using LabFusion.Player;
 using LabFusion.Network;
 using LabFusion.Marrow.Messages;
 using LabFusion.Entities;
@@ -12,12 +11,12 @@ public class AmmoSocketExtender : EntityComponentExtender<AmmoSocket>
 {
     protected override void OnRegister(NetworkEntity entity, AmmoSocket component)
     {
-        entity.OnEntityDataCatchup += OnEntityDataCatchup;
+        entity.EntityDataCatchingUp += OnEntityDataCatchup;
     }
 
     protected override void OnUnregister(NetworkEntity entity, AmmoSocket component)
     {
-        entity.OnEntityDataCatchup -= OnEntityDataCatchup;
+        entity.EntityDataCatchingUp -= OnEntityDataCatchup;
     }
 
     private void OnEntityDataCatchup(NetworkEntity entity, PlayerID player)
@@ -57,7 +56,7 @@ public class AmmoSocketExtender : EntityComponentExtender<AmmoSocket>
         {
             var data = new MagazineInsertData() { MagazineID = magEntity.ID, GunID = gunEntity.ID };
 
-            MessageRelay.RelayModule<MagazineInsertMessage, MagazineInsertData>(data, new MessageRoute(player.SmallID, NetworkChannel.Reliable));
+            ClientManager.RelayModule<MagazineInsertMessage, MagazineInsertData>(data, new MessageRoute(player.SmallID, NetworkChannel.Reliable));
         });
     }
 }

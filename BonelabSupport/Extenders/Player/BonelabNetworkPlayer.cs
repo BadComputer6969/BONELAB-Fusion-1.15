@@ -6,6 +6,8 @@ public class BonelabNetworkPlayer : IEntityExtender, IPlayerLateUpdatable
 {
     public NetworkEntity NetworkEntity { get; private set; } = null;
 
+    public bool IsRegistered { get; private set; } = false;
+
     public NetworkPlayer NetworkPlayer { get; private set; } = null;
 
     public BonelabRigVitals RigVitals { get; } = new();
@@ -27,20 +29,19 @@ public class BonelabNetworkPlayer : IEntityExtender, IPlayerLateUpdatable
 
     private void Initialize()
     {
-        NetworkEntity.HookOnRegistered(OnBonelabPlayerRegistered);
-        NetworkEntity.OnEntityUnregistered += OnBonelabPlayerUnregistered;
+        NetworkEntity.ConnectExtender(this);
     }
 
-    private void OnBonelabPlayerRegistered(NetworkEntity entity)
+    public void OnExtenderRegistered()
     {
-        entity.ConnectExtender(this);
+        IsRegistered = true;
 
         NetworkPlayer.UpdatableManager.LateUpdateManager.Register(this);
     }
 
-    private void OnBonelabPlayerUnregistered(NetworkEntity entity)
+    public void OnExtenderUnregistered()
     {
-        entity.DisconnectExtender(this);
+        IsRegistered = false;
 
         NetworkPlayer.UpdatableManager.LateUpdateManager.Unregister(this);
     }
@@ -52,11 +53,11 @@ public class BonelabNetworkPlayer : IEntityExtender, IPlayerLateUpdatable
             return;
         }
 
-        if (!NetworkPlayer.HasRig)
+        if (!NetworkPlayer.NetworkRig.HasRig)
         {
             return;
         }
 
-        RigVitals.Resolve(NetworkPlayer.RigRefs);
+        RigVitals.Resolve(NetworkPlayer.NetworkRig.RigRefs);
     }
 }

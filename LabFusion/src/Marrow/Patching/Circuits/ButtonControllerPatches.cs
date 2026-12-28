@@ -18,7 +18,7 @@ public static class ButtonControllerPatches
     [HarmonyPatch(nameof(ButtonController.ReadSensor))]
     public static void ReadSensorPrefix(ButtonController __instance, double fixedTime, float lastSensorValue)
     {
-        if (!NetworkInfo.HasServer)
+        if (!NetworkManager.HasServer)
         {
             return;
         }
@@ -48,9 +48,9 @@ public static class ButtonControllerPatches
         if (extender.Charged != controller._charged)
         {
             // Send button message
-            var data = ButtonChargeData.Create(PlayerIDManager.LocalSmallID, extender.NetworkEntity.ID, controller._charged);
+            var data = ButtonChargeData.Create(PlayerIDManager.LocalSmallID.Value, extender.NetworkEntity.ID, controller._charged);
 
-            MessageRelay.RelayModule<ButtonChargeMessage, ButtonChargeData>(data, CommonMessageRoutes.ReliableToOtherClients);
+            ClientManager.RelayModule<ButtonChargeMessage, ButtonChargeData>(data, CommonMessageRoutes.ReliableToOtherClients);
 
             // Update the extender state
             extender.Charged = controller._charged;

@@ -1,23 +1,22 @@
-﻿using LabFusion.Data;
-using LabFusion.Player;
-using LabFusion.Utilities;
-using LabFusion.Senders;
-using LabFusion.RPC;
-using LabFusion.Marrow;
-using LabFusion.Entities;
-using LabFusion.Downloading;
-using LabFusion.Preferences.Client;
-using LabFusion.Network.Serialization;
-using LabFusion.Safety;
-using LabFusion.Marrow.Pool;
-using LabFusion.Marrow.Extenders;
-using LabFusion.Marrow.Serialization;
-
+﻿using Il2CppSLZ.Marrow.Interaction;
 using Il2CppSLZ.Marrow.Pool;
-using Il2CppSLZ.Marrow.Warehouse;
-using Il2CppSLZ.Marrow.Interaction;
-
 using Il2CppSLZ.Marrow.VFX;
+using Il2CppSLZ.Marrow.Warehouse;
+
+using LabFusion.Data;
+using LabFusion.Downloading;
+using LabFusion.Entities;
+using LabFusion.Marrow;
+using LabFusion.Marrow.Extenders;
+using LabFusion.Marrow.Pool;
+using LabFusion.Marrow.Serialization;
+using LabFusion.Network.Serialization;
+using LabFusion.Player;
+using LabFusion.Preferences.Client;
+using LabFusion.Rpc;
+using LabFusion.Safety;
+using LabFusion.Senders;
+using LabFusion.Utilities;
 
 using UnityEngine;
 
@@ -25,11 +24,11 @@ namespace LabFusion.Network;
 
 public class SpawnResponseData : INetSerializable
 {
-    public int? GetSize() => sizeof(byte) + sizeof(ushort) + SpawnData.GetSize();
+    public int? GetSize() => sizeof(byte) + NetworkEntityID.Size + SpawnData.GetSize();
 
-    public byte OwnerID;
+    public ClientSmallID OwnerID;
 
-    public ushort EntityID;
+    public NetworkEntityID EntityID;
 
     public SerializedSpawnData SpawnData;
 
@@ -54,11 +53,21 @@ public class SpawnResponseMessage : NativeMessageHandler
 
         var spawnData = data.SpawnData;
 
-        byte owner = data.OwnerID;
+        ClientSmallID owner = data.OwnerID;
         string barcode = spawnData.Barcode;
-        ushort entityID = data.EntityID;
+        NetworkEntityID entityID = data.EntityID;
         var trackerID = spawnData.TrackerID;
         var spawnEffect = spawnData.SpawnEffect;
+
+        NetworkEntity newNetworkEntity = null;
+        NetworkPropGhost propGhost = null;
+
+        if (!SpawnableBlacklist.IsClientSide(spawnData.Barcode))
+        {
+            newNetworkEntity = CreateGhostNetworkEntity(owner, entityID, spawnData.SpawnSource, out propGhost);
+
+            InsertCatchupHook(newNetworkEntity, spawnData.Barcode, spawnData.SerializedTransform);
+        }
 
         // Check for spawnable blacklist
         if (ModBlacklist.IsBlacklisted(barcode) || GlobalModBlacklistManager.IsBarcodeBlacklisted(barcode))
@@ -70,7 +79,7 @@ public class SpawnResponseMessage : NativeMessageHandler
             return;
         }
 
-        bool hasCrate = CrateFilterer.HasCrate<SpawnableCrate>(new(barcode));
+        bool hasCrate = AssetWarehouseSearcher.HasCrate<SpawnableCrate>(new(barcode));
 
         if (!hasCrate)
         {
@@ -90,18 +99,19 @@ public class SpawnResponseMessage : NativeMessageHandler
                 Barcode = barcode,
                 FinishDownloadCallback = OnModDownloaded,
                 MaxBytes = maxBytes,
+                Reporter = propGhost,
             });
 
             void OnModDownloaded(DownloadCallbackInfo info)
             {
                 if (info.Result != ModResult.SUCCEEDED)
                 {
+                    propGhost?.OnDownloadFailed();
+
                     FusionLogger.Warn($"Failed downloading spawnable {barcode}!");
                     return;
                 }
 
-                // In the future we'll replace an already existing "dummy" spawnable, so that if its been despawned we won't respawn it
-                // This will also let us show previews while its downloading
                 BeginSpawn();
             }
 
@@ -112,24 +122,50 @@ public class SpawnResponseMessage : NativeMessageHandler
 
         void BeginSpawn()
         {
+            // Check for singleplayer only tag
+            if (AssetWarehouseSearcher.HasTags<SpawnableCrate>(new(barcode), FusionTags.SingleplayerOnly))
+            {
+#if DEBUG
+                FusionLogger.Warn($"Blocking local spawn of spawnable {data.SpawnData.Barcode} because it is tagged Singleplayer Only!");
+#endif
+
+                return;
+            }
+
             var spawnable = LocalAssetSpawner.CreateSpawnable(barcode);
 
             LocalAssetSpawner.Register(spawnable);
 
             void OnPooleeSpawned(Poolee poolee)
             {
-                OnSpawnFinished(data, poolee);
+                OnSpawnFinished(data, poolee, newNetworkEntity);
             }
 
             LocalAssetSpawner.Spawn(spawnable, spawnData.SerializedTransform.position, spawnData.SerializedTransform.rotation, OnPooleeSpawned);
         }
     }
 
-    public static void OnSpawnFinished(SpawnResponseData data, Poolee poolee)
+    public static void OnSpawnFinished(SpawnResponseData data, Poolee poolee, NetworkEntity networkEntity)
     {
+        // Clear the prop ghost, if it exists
+        if (networkEntity != null)
+        {
+            ClearGhost(networkEntity);
+        }
+
         // The poolee will never be null, so we don't have to check for it
         // Only case where it could be null is the object not spawning, but the spawn callback only executes when it exists
         var go = poolee.gameObject;
+
+        // If the NetworkEntity was destroyed while the poolee was being spawned, then it can be despawned
+        if (networkEntity != null && networkEntity.IsDestroyed)
+        {
+            poolee.Despawn();
+            return;
+        }
+
+        // Update the use time of the poolee's crate
+        PalletUseHistoryManager.MarkCrateUsed(poolee.SpawnableCrate);
 
         // Remove the existing entity on this poolee if it exists
         if (PooleeExtender.Cache.TryGet(poolee, out var conflictingEntity))
@@ -139,17 +175,15 @@ public class SpawnResponseMessage : NativeMessageHandler
             NetworkEntityManager.IDManager.UnregisterEntity(conflictingEntity);
         }
 
-        NetworkEntity newEntity = null;
-
         // Get the marrow entity on the spawned object
         var marrowEntity = MarrowEntity.Cache.Get(go);
 
         // Make sure we have a marrow entity before creating a prop
         if (marrowEntity != null)
         {
-            if (!SpawnableBlacklist.IsClientSide(data.SpawnData.Barcode))
+            if (networkEntity != null)
             {
-                newEntity = CreateNetworkEntity(go, data.SpawnData.Barcode, marrowEntity, data.OwnerID, data.EntityID, data.SpawnData.SpawnSource);
+                AttachProp(networkEntity, go, data.SpawnData.Barcode, marrowEntity);
             }
 
             if (data.SpawnData.SpawnEffect)
@@ -164,14 +198,14 @@ public class SpawnResponseMessage : NativeMessageHandler
             NetworkAssetSpawner.OnSpawnComplete(data.SpawnData.TrackerID, new NetworkAssetSpawner.SpawnCallbackInfo()
             {
                 Spawned = go,
-                Entity = newEntity,
+                Entity = networkEntity,
             });
         }
     }
 
-    private static NetworkEntity CreateNetworkEntity(GameObject gameObject, string barcode, MarrowEntity marrowEntity, byte ownerID, ushort entityID, EntitySource source)
+    private static NetworkEntity CreateGhostNetworkEntity(ClientSmallID ownerID, NetworkEntityID entityID, EntitySource source, out NetworkPropGhost propGhost)
     {
-        // Create a network entity
+        // Create the NetworkEntity and assign its owner
         var playerID = PlayerIDManager.GetPlayerID(ownerID);
 
         NetworkEntity networkEntity = new()
@@ -180,20 +214,48 @@ public class SpawnResponseMessage : NativeMessageHandler
         };
         networkEntity.SetOwner(playerID);
 
-        // Setup a network prop
-        NetworkProp newProp = new(networkEntity, marrowEntity);
-
-        // Register this entity
         NetworkEntityManager.IDManager.RegisterEntity(entityID, networkEntity);
 
-        // Insert the catchup hook for future users
-        networkEntity.OnEntityCreationCatchup += (entity, player) =>
-        {
-            SpawnSender.SendCatchupSpawn(ownerID, barcode, entityID, new SerializedTransform(gameObject.transform), player, source);
-        };
-
-        CatchupManager.RequestEntityDataCatchup(new(networkEntity));
+        // Attach a prop ghost to the entity
+        propGhost = new NetworkPropGhost(networkEntity);
 
         return networkEntity;
+    }
+
+    private static void ClearGhost(NetworkEntity networkEntity)
+    {
+        var propGhost = networkEntity.GetExtender<NetworkPropGhost>();
+
+        if (propGhost != null)
+        {
+            networkEntity.DisconnectExtender(propGhost);
+        }
+    }
+
+    private static void AttachProp(NetworkEntity networkEntity, GameObject gameObject, string barcode, MarrowEntity marrowEntity)
+    {
+        // Create the network prop
+        var newProp = new NetworkProp(networkEntity, marrowEntity);
+
+        CatchupManager.RequestEntityDataCatchup(new(networkEntity));
+    }
+
+    private static void InsertCatchupHook(NetworkEntity networkEntity, string barcode, SerializedTransform spawnTransform)
+    {
+        networkEntity.EntityCreationCatchingUp += (entity, player) =>
+        {
+            var transform = spawnTransform;
+
+            var prop = entity.GetExtender<NetworkProp>();
+
+            if (prop != null)
+            {
+                transform = new SerializedTransform(prop.MarrowEntity.transform);
+            }
+
+            var owner = networkEntity.OwnerID ?? PlayerIDManager.LocalID;
+
+            SpawnSender.SendCatchupSpawn(owner.SmallID, barcode, networkEntity.ID, transform, player.SmallID, networkEntity.Source);
+        };
     }
 }

@@ -2,7 +2,6 @@
 using LabFusion.Player;
 
 using Il2CppSLZ.Marrow.Warehouse;
-using LabFusion.Network.Serialization;
 
 namespace LabFusion.Senders;
 
@@ -10,7 +9,7 @@ public static class LoadSender
 {
     public static void SendLevelRequest(LevelCrate crate)
     {
-        if (NetworkInfo.IsHost)
+        if (ServerManager.IsServerRunning)
         {
             return;
         }
@@ -21,28 +20,23 @@ public static class LoadSender
             Title = crate.Title,
         };
 
-        MessageRelay.RelayNative(data, NativeMessageTag.LevelRequest, CommonMessageRoutes.ReliableToServer);
+        ClientManager.RelayNative(data, NativeMessageTag.LevelRequest, CommonMessageRoutes.ReliableToServer);
     }
 
-    public static void SendLevelLoad(string barcode, string loadBarcode, ulong userId)
+    public static void SendLevelLoad(string barcode, string loadBarcode, ClientPlatformID client)
     {
-        if (!NetworkInfo.IsHost)
+        if (!ServerManager.IsServerRunning)
         {
             return;
         }
 
-        using var writer = NetWriter.Create();
-
         var data = new LevelLoadData()
         {
-            LevelBarcode = barcode,
+            LevelReference = new(barcode),
             LoadingScreenBarcode = loadBarcode,
         };
 
-        writer.SerializeValue(ref data);
-
-        using var message = NetMessage.Create(NativeMessageTag.SceneLoad, writer, CommonMessageRoutes.None);
-        MessageSender.SendFromServer(userId, NetworkChannel.Reliable, message);
+        ServerManager.SendToClientNative(data, NativeMessageTag.SceneLoad, NetworkChannel.Reliable, client);
     }
 
     public static void SendLoadingState(bool isLoading)
@@ -52,17 +46,17 @@ public static class LoadSender
 
     public static void SendLevelLoad(string barcode, string loadBarcode)
     {
-        if (!NetworkInfo.IsHost)
+        if (!ServerManager.IsServerRunning)
         {
             return;
         }
 
         var data = new LevelLoadData()
         {
-            LevelBarcode = barcode,
+            LevelReference = new(barcode),
             LoadingScreenBarcode = loadBarcode,
         };
 
-        MessageRelay.RelayNative(data, NativeMessageTag.SceneLoad, CommonMessageRoutes.ReliableToOtherClients);
+        ServerManager.SendToClientsExceptHostNative(data, NativeMessageTag.SceneLoad, NetworkChannel.Reliable);
     }
 }

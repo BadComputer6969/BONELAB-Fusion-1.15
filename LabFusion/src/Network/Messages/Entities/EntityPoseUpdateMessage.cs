@@ -32,19 +32,26 @@ public class EntityPoseUpdateMessage : NativeMessageHandler
         var entity = data.GetEntity();
 
         // Validate the entity
-        if (entity == null || !entity.IsRegistered || entity.OwnerID == null || entity.OwnerID != received.Sender)
+        if (entity == null || !entity.IsRegistered || entity.OwnerID == null || entity.OwnerID.SmallID != received.SenderSmallID)
         {
             return;
         }
 
-        // Get the network prop so we can update its pose
-        var networkProp = entity.GetExtender<NetworkProp>();
+        // Get the pose extender so that it can be received
+        var entityPosable = entity.GetExtender<IEntityPosableExtender>();
 
-        if (networkProp == null)
+        if (entityPosable == null)
         {
             return;
         }
 
-        networkProp.OnReceivePose(data.Pose);
+        var pose = data.Pose;
+
+        if (!pose.IsValid())
+        {
+            return;
+        }
+
+        entityPosable.OnPoseReceived(pose);
     }
 }

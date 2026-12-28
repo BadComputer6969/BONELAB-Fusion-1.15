@@ -3,9 +3,9 @@
 using LabFusion.Network;
 using LabFusion.Data;
 using LabFusion.Marrow;
-using LabFusion.Utilities;
-using MarrowFusion.Bonelab.Messages;
 using LabFusion.Scene;
+
+using MarrowFusion.Bonelab.Messages;
 
 using Il2CppSLZ.Bonelab;
 
@@ -29,7 +29,7 @@ public static class Trial_SpawnerEventsPatches
 #if DEBUG
         if (index > 0)
         {
-            FusionLogger.Log($"Trial_SpawnerEvents {__instance.name} had a conflicting hash {hash} and has been added at index {index}.");
+            BonelabModule.Logger.Log($"Trial_SpawnerEvents {__instance.name} had a conflicting hash {hash} and has been added at index {index}.");
         }
 #endif
     }
@@ -60,7 +60,7 @@ public static class Trial_SpawnerEventsPatches
         {
             var hashData = HashTable.GetDataFromComponent(__instance);
 
-            MessageRelay.RelayModule<TrialSpawnerEventsMessage, TrialSpawnerEventsData>(new() { HashData = hashData }, CommonMessageRoutes.ReliableToClients);
+            ServerManager.SendToClientsModule<TrialSpawnerEventsMessage, TrialSpawnerEventsData>(new() { HashData = hashData }, NetworkChannel.Reliable);
         }
 
         return false;

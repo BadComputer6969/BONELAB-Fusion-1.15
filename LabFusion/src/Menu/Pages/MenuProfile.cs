@@ -16,7 +16,7 @@ public static class MenuProfile
 
     public static void OnInitializeMelon()
     {
-        LocalPlayer.OnUsernameChanged += (v) =>
+        LocalPlayer.UsernameChanged += (v) =>
         {
             RefreshName();
         };
@@ -35,7 +35,7 @@ public static class MenuProfile
 
         PreviousAvatarTitle = avatarTitle;
 
-        ElementIconHelper.SetProfileIcon(element, avatarTitle, CrateFilterer.GetModID(avatarCrate.Pallet));
+        ElementIconHelper.SetProfileIcon(element, avatarTitle, AssetWarehouseSearcher.GetModID(avatarCrate.Pallet));
     }
 
     private static void RefreshIcon()

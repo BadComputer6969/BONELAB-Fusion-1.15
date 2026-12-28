@@ -2,7 +2,7 @@
 using LabFusion.Network;
 using LabFusion.Player;
 using LabFusion.Preferences.Server;
-using LabFusion.Representation;
+using LabFusion.Permissions;
 using LabFusion.Scene;
 using LabFusion.SDK.Gamemodes;
 using LabFusion.Senders;
@@ -18,7 +18,7 @@ public class LobbyInfo
 
     // Info
     [JsonPropertyName("lobbyID")]
-    public ulong LobbyID { get; set; } = 0;
+    public ServerID LobbyID { get; set; } = ServerID.Empty;
 
     [JsonPropertyName("lobbyCode")]
     public string LobbyCode { get; set; } = null;
@@ -97,28 +97,31 @@ public class LobbyInfo
 
     // Permissions
     [JsonPropertyName("devTools")]
-    public PermissionLevel DevTools { get; set; } = PermissionLevel.DEFAULT;
+    public PermissionLevel DevTools { get; set; } = PermissionLevel.Default;
 
     [JsonPropertyName("constrainer")]
-    public PermissionLevel Constrainer { get; set; } = PermissionLevel.DEFAULT;
+    public PermissionLevel Constrainer { get; set; } = PermissionLevel.Default;
 
     [JsonPropertyName("customAvatars")]
-    public PermissionLevel CustomAvatars { get; set; } = PermissionLevel.DEFAULT;
+    public PermissionLevel CustomAvatars { get; set; } = PermissionLevel.Default;
 
     [JsonPropertyName("kicking")]
-    public PermissionLevel Kicking { get; set; } = PermissionLevel.DEFAULT;
+    public PermissionLevel Kicking { get; set; } = PermissionLevel.Default;
 
     [JsonPropertyName("banning")]
-    public PermissionLevel Banning { get; set; } = PermissionLevel.DEFAULT;
+    public PermissionLevel Banning { get; set; } = PermissionLevel.Default;
 
     [JsonPropertyName("teleportation")]
-    public PermissionLevel Teleportation { get; set; } = PermissionLevel.DEFAULT;
+    public PermissionLevel Teleportation { get; set; } = PermissionLevel.Default;
 
+    /// <summary>
+    /// Writes the current lobby information to this LobbyInfo. This only works for the server host as it uses local server settings.
+    /// </summary>
     public void WriteLobby()
     {
         // Info
-        LobbyID = PlayerIDManager.LocalPlatformID;
-        LobbyCode = NetworkHelper.GetServerCode();
+        LobbyID = ServerManager.RunningServerID;
+        LobbyCode = ServerManager.RunningServerCode;
         LobbyName = SavedServerSettings.ServerName.Value;
         LobbyDescription = SavedServerSettings.ServerDescription.Value;
         LobbyVersion = FusionMod.Version;
@@ -134,7 +137,7 @@ public class LobbyInfo
         LevelTitle = FusionSceneManager.Title;
         LevelBarcode = FusionSceneManager.Barcode;
 
-        LevelModID = CrateFilterer.GetModID(FusionSceneManager.Level.Pallet);
+        LevelModID = AssetWarehouseSearcher.GetModID(FusionSceneManager.Level.Pallet);
 
         // Gamemode
         GamemodeTitle = string.Empty;
@@ -168,5 +171,20 @@ public class LobbyInfo
         Kicking = SavedServerSettings.Kicking.Value;
         Banning = SavedServerSettings.Banning.Value;
         Teleportation = SavedServerSettings.Teleportation.Value;
+    }
+
+    /// <summary>
+    /// Checks if the LobbyInfo contains invalid information, indicating that it may have been tampered with.
+    /// </summary>
+    /// <returns></returns>
+    public bool ValidateLobby()
+    {
+        if (!PlayerList.ValidatePlayers())
+        {
+            return false;
+        }
+
+        // All checks passed, the LobbyInfo is most likely valid
+        return true;
     }
 }

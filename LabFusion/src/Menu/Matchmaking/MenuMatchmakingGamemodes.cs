@@ -58,7 +58,12 @@ public static class MenuMatchmakingGamemodes
 
         if (matchmaker != null)
         {
-            matchmaker.RequestLobbies(OnLobbiesRequested);
+            var query = matchmaker.CreateQuery()
+                .WithPersistentFilters()
+                .WithBrowsingFilters()
+                .WithJoinableFilters();
+
+            matchmaker.SearchLobbies(query, OnLobbiesRequested);
         }
         else
         {
@@ -66,7 +71,7 @@ public static class MenuMatchmakingGamemodes
         }
     }
 
-    private static void OnLobbiesRequested(IMatchmaker.MatchmakerCallbackInfo info)
+    private static void OnLobbiesRequested(Matchmaker.MatchmakerResult result)
     {
         string gamemodeBarcode = "Gamemode";
 
@@ -75,9 +80,9 @@ public static class MenuMatchmakingGamemodes
             gamemodeBarcode = SelectedGamemode.Barcode;
         }
 
-        var gamemodeLobbies = info.Lobbies
-            .Where(l => l.Metadata.LobbyInfo.GamemodeBarcode == gamemodeBarcode)
-            .Where(l => LobbyFilterManager.CheckPersistentFilters(l.Lobby, l.Metadata));
+        var gamemodeLobbies = result.Lobbies
+            .Where(l => l.LobbyInfo.GamemodeBarcode == gamemodeBarcode)
+            .Where(l => OLDLobbyFilterManager.CheckPersistentFilters(l));
 
         bool foundLobbies = MenuMatchmaking.LoadLobbiesIntoBrowser(gamemodeLobbies);
 
@@ -146,7 +151,7 @@ public static class MenuMatchmakingGamemodes
     {
         bool visible = SelectedGamemode != null;
         FindServerElement.gameObject.SetActive(visible);
-        CreateServerElement.gameObject.SetActive(visible && !NetworkInfo.IsHost);
+        CreateServerElement.gameObject.SetActive(visible && !ServerManager.IsServerRunning);
         DescriptionLabel.gameObject.SetActive(visible);
 
         if (visible)

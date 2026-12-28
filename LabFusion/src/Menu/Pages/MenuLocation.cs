@@ -3,15 +3,17 @@ using LabFusion.Entities;
 using LabFusion.Extensions;
 using LabFusion.Marrow;
 using LabFusion.Marrow.Proxies;
+using LabFusion.Moderation;
 using LabFusion.Network;
 using LabFusion.Player;
 using LabFusion.Preferences.Server;
-using LabFusion.Representation;
+using LabFusion.Rpc;
 using LabFusion.Safety;
 using LabFusion.Scene;
 using LabFusion.SDK.Gamemodes;
 using LabFusion.Senders;
-using LabFusion.Utilities;
+using LabFusion.Permissions;
+using LabFusion.Contacts;
 
 using UnityEngine;
 
@@ -42,15 +44,14 @@ public static class MenuLocation
 
     public static void OnInitializeMelon()
     {
-        MultiplayerHooking.OnStartedServer += OnConnect;
-        MultiplayerHooking.OnJoinedServer += OnConnect;
-        MultiplayerHooking.OnDisconnected += OnDisconnect;
+        NetworkManager.ServerEstablished += OnServerEstablished;
+        NetworkManager.ServerLost += OnServerLost;
 
         LobbyInfoManager.OnLobbyInfoChanged += OnServerSettingsChanged;
-        LocalPlayer.OnUsernameChanged += OnUsernameChanged;
+        LocalPlayer.UsernameChanged += OnUsernameChanged;
     }
 
-    private static void OnConnect()
+    private static void OnServerEstablished()
     {
         if (LobbyElement == null)
         {
@@ -60,7 +61,7 @@ public static class MenuLocation
         PopulateLobbyAsServer(LobbyElement);
     }
 
-    private static void OnDisconnect()
+    private static void OnServerLost()
     {
         if (LobbyElement == null)
         {
@@ -75,7 +76,7 @@ public static class MenuLocation
         element.ServerActionElement
             .Cleared()
             .WithTitle("Create Server")
-            .Do(NetworkHelper.StartServer);
+            .Do(NetworkManager.StartListenServer);
 
         UpdateLobbyIcons(element);
 
@@ -87,7 +88,7 @@ public static class MenuLocation
         element.ServerActionElement
             .Cleared()
             .WithTitle("Disconnect")
-            .Do(() => { NetworkHelper.Disconnect(); });
+            .Do(NetworkManager.DisconnectClientAndServer);
 
         UpdateLobbyIcons(element);
 
@@ -96,7 +97,7 @@ public static class MenuLocation
 
     private static void UpdateLobbyIcons(LobbyElement element)
     {
-        ElementIconHelper.SetLevelIcon(element, FusionSceneManager.Title, CrateFilterer.GetModID(FusionSceneManager.Level.Pallet));
+        ElementIconHelper.SetLevelIcon(element, FusionSceneManager.Title, AssetWarehouseSearcher.GetModID(FusionSceneManager.Level.Pallet));
         ElementIconHelper.SetGamemodeIcon(element, GamemodeManager.ActiveGamemode?.Title);
     }
 
@@ -108,7 +109,7 @@ public static class MenuLocation
             return;
         }
 
-        if (NetworkInfo.IsClient)
+        if (ClientManager.IsClientOnly)
         {
             ApplyLobbyInfoToLobby(LobbyElement, LobbyInfoManager.LobbyInfo);
         }
@@ -125,7 +126,7 @@ public static class MenuLocation
             return;
         }
 
-        if (NetworkInfo.IsClient)
+        if (ClientManager.IsClientOnly)
         {
             return;
         }
@@ -136,7 +137,7 @@ public static class MenuLocation
 
     private static void ApplyLobbyInfoToLobby(LobbyElement element, LobbyInfo info)
     {
-        bool ownsSettings = NetworkInfo.IsHost || !NetworkInfo.HasServer;
+        bool ownsSettings = ServerManager.IsServerRunning || !NetworkManager.HasServer;
 
         string emptyFormat = ownsSettings ? "Click to add {0}" : "No {0}";
 
@@ -284,20 +285,20 @@ public static class MenuLocation
             .WithTitle("Code")
             .WithInteractability(false);
 
-        element.CodeElement.Value = NetworkHelper.GetServerCode();
+        element.CodeElement.Value = ServerManager.RunningServerCode;
         element.CodeElement.EmptyFormat = "No {0}";
 
         element.CodeRefreshElement
             .Cleared()
             .WithInteractability(ownsSettings)
-            .Do(NetworkHelper.RefreshServerCode);
+            .Do(ServerManager.RefreshServerCode);
 
         // Disable unnecessary elements
         element.BansGrid.SetActive(ownsSettings);
         element.AdminGrid.SetActive(ownsSettings);
 
         // This also shouldn't show while not in a server
-        element.CodeGrid.SetActive(NetworkInfo.IsHost);
+        element.CodeGrid.SetActive(ServerManager.IsServerRunning);
 
         // Change interactability for all elements
         element.Interactable = ownsSettings;
@@ -305,7 +306,7 @@ public static class MenuLocation
 
     private static void ApplyServerSettingsToLobby(LobbyElement element)
     {
-        bool ownsSettings = NetworkInfo.IsHost || !NetworkInfo.HasServer;
+        bool ownsSettings = ServerManager.IsServerRunning || !NetworkManager.HasServer;
 
         string emptyFormat = ownsSettings ? "Click to add {0}" : "No {0}";
 
@@ -463,20 +464,20 @@ public static class MenuLocation
             .WithTitle("Code")
             .WithInteractability(false);
 
-        element.CodeElement.Value = NetworkHelper.GetServerCode();
+        element.CodeElement.Value = ServerManager.RunningServerCode;
         element.CodeElement.EmptyFormat = "No {0}";
 
         element.CodeRefreshElement
             .Cleared()
             .WithInteractability(ownsSettings)
-            .Do(NetworkHelper.RefreshServerCode);
+            .Do(ServerManager.RefreshServerCode);
 
         // Disable unnecessary elements
         element.BansGrid.SetActive(ownsSettings);
         element.AdminGrid.SetActive(ownsSettings);
 
         // This also shouldn't show while not in a server
-        element.CodeGrid.SetActive(NetworkInfo.IsHost);
+        element.CodeGrid.SetActive(ServerManager.IsServerRunning);
 
         // Change interactability for all elements
         element.Interactable = ownsSettings;
@@ -512,9 +513,9 @@ public static class MenuLocation
             var avatarTitle = player.Metadata.AvatarTitle.GetValue();
             var modId = player.Metadata.AvatarModID.GetValue();
 
-            if (NetworkPlayerManager.TryGetPlayer(player, out var networkPlayer) && networkPlayer.HasRig)
+            if (NetworkPlayerManager.TryGetPlayer(player.SmallID, out var networkPlayer) && networkPlayer.NetworkRig.HasRig)
             {
-                avatarTitle = networkPlayer.RigRefs.RigManager.AvatarCrate.Crate.Title;
+                avatarTitle = networkPlayer.NetworkRig.RigRefs.RigManager.AvatarCrate.Crate.Title;
             }
 
             ElementIconHelper.SetProfileResultIcon(playerResult, avatarTitle, modId);
@@ -529,11 +530,11 @@ public static class MenuLocation
 
         var banListPage = element.BansElement.AddPage();
 
-        BanManager.ReadFile();
+        ModerationManager.RefreshBans();
 
-        foreach (var ban in BanManager.BanList.Bans)
+        foreach (var ban in ModerationManager.GetBans())
         {
-            var player = ban.Player;
+            var player = PlayerHistoryManager.GetPlayerInfoOrDefault(ban.PlatformID);
 
             string username = player.Username.RemoveRichText();
 
@@ -606,7 +607,7 @@ public static class MenuLocation
             .WithColor(Color.yellow)
             .Do(() =>
             {
-                NetworkHelper.PardonUser(playerInfo.PlatformID);
+                ModerationManager.Unban(playerInfo.PlatformID);
             });
 
         // Disable unnecessary elements
@@ -616,16 +617,16 @@ public static class MenuLocation
     private static void ApplyPlayerToElement(PlayerElement element, PlayerID player)
     {
         // Apply name and description
-        var username = TextFilter.FilterCommonAndRichText(player.Metadata.Username.GetValueOrEmpty());
+        var username = InfoFilter.FilterIdentifier(player.Metadata.Username.GetValueOrEmpty());
         element.UsernameElement.Title = username;
 
         element.NicknameElement.Title = "Nickname";
-        element.NicknameElement.Value = TextFilter.FilterCommon(player.Metadata.Nickname.GetValueOrEmpty());
+        element.NicknameElement.Value = InfoFilter.FilterDisplayName(player.Metadata.Nickname.GetValueOrEmpty());
         element.NicknameElement.Interactable = false;
         element.NicknameElement.EmptyFormat = "No {0}";
 
         element.DescriptionElement.Title = "Description";
-        element.DescriptionElement.Value = TextFilter.FilterCommon(player.Metadata.Description.GetValueOrEmpty());
+        element.DescriptionElement.Value = InfoFilter.FilterDescription(player.Metadata.Description.GetValueOrEmpty());
         element.DescriptionElement.Interactable = false;
         element.DescriptionElement.EmptyFormat = "No {0}";
 
@@ -636,9 +637,9 @@ public static class MenuLocation
         ElementIconHelper.SetProfileIcon(element, avatarTitle, modId);
 
         // Get permissions
-        FusionPermissions.FetchPermissionLevel(PlayerIDManager.LocalPlatformID, out var selfLevel, out _);
+        var selfLevel = PlayerPermissions.GetLocalPermissionLevel();
 
-        FusionPermissions.FetchPermissionLevel(player.PlatformID, out var level, out Color color);
+        var level = PlayerPermissions.GetPermissionLevel(player.PlatformID);
 
         var activeLobbyInfo = LobbyInfoManager.LobbyInfo;
 
@@ -657,12 +658,12 @@ public static class MenuLocation
 
             volumeElement.gameObject.SetActive(true);
 
-            volumeElement.Value = ContactsList.GetContact(player).volume;
+            volumeElement.Value = ContactManager.GetContactInfo(player.PlatformID).Volume;
             volumeElement.OnValueChanged += (v) =>
             {
-                var contact = ContactsList.GetContact(player);
-                contact.volume = v;
-                ContactsList.UpdateContact(contact);
+                var contactInfo = ContactManager.GetContactInfo(player.PlatformID);
+                contactInfo = contactInfo with { Volume = v };
+                ContactManager.SetContactInfo(player.PlatformID, contactInfo);
             };
         }
 
@@ -677,10 +678,10 @@ public static class MenuLocation
 
         permissionsElement.OnValueChanged += (v) =>
         {
-            FusionPermissions.TrySetPermission(player.PlatformID, username, (PermissionLevel)v);
+            PlayerPermissions.TrySetPermissionLevel(player.PlatformID, (PermissionLevel)v);
         };
 
-        permissionsElement.Interactable = !player.IsMe && NetworkInfo.IsHost;
+        permissionsElement.Interactable = !player.IsMe && ServerManager.IsServerRunning;
 
         // Platform ID element
         var platformIDElement = element.PlatformIDElement
@@ -705,10 +706,10 @@ public static class MenuLocation
             return;
         }
 
-        bool sufficientPerms = FusionPermissions.HasSufficientPermissions(selfLevel, level) || NetworkInfo.IsHost;
-        bool higherPerms = FusionPermissions.HasHigherPermissions(selfLevel, level) || NetworkInfo.IsHost;
+        bool sufficientPerms = PermissionManager.IsSufficient(selfLevel, level) || ServerManager.IsServerRunning;
+        bool greaterPerms = PermissionManager.IsGreater(selfLevel, level) || ServerManager.IsServerRunning;
 
-        if (!sufficientPerms && !higherPerms)
+        if (!sufficientPerms && !greaterPerms)
         {
             return;
         }
@@ -716,7 +717,7 @@ public static class MenuLocation
         GroupElement moderationGroup = null;
 
         // Kick button
-        if (higherPerms && FusionPermissions.HasSufficientPermissions(selfLevel, lobbyInfo.Kicking))
+        if (greaterPerms && PermissionManager.IsSufficient(selfLevel, lobbyInfo.Kicking))
         {
             moderationGroup ??= actionsPage.AddElement<GroupElement>("Moderation");
 
@@ -724,12 +725,12 @@ public static class MenuLocation
                 .WithColor(Color.red)
                 .Do(() =>
                 {
-                    PermissionSender.SendPermissionRequest(PermissionCommandType.KICK, player);
+                    PermissionSender.SendPermissionRequest(PermissionCommandType.KICK, player.SmallID);
                 });
         }
 
         // Ban button
-        if (higherPerms && FusionPermissions.HasSufficientPermissions(selfLevel, lobbyInfo.Banning))
+        if (greaterPerms && PermissionManager.IsSufficient(selfLevel, lobbyInfo.Banning))
         {
             moderationGroup ??= actionsPage.AddElement<GroupElement>("Moderation");
 
@@ -737,12 +738,12 @@ public static class MenuLocation
                 .WithColor(Color.red)
                 .Do(() =>
                 {
-                    PermissionSender.SendPermissionRequest(PermissionCommandType.BAN, player);
+                    PermissionSender.SendPermissionRequest(PermissionCommandType.BAN, player.SmallID);
                 });
         }
 
         // Teleport buttons
-        if (FusionPermissions.HasSufficientPermissions(selfLevel, lobbyInfo.Teleportation))
+        if (PermissionManager.IsSufficient(selfLevel, lobbyInfo.Teleportation))
         {
             moderationGroup ??= actionsPage.AddElement<GroupElement>("Moderation");
 
@@ -750,14 +751,14 @@ public static class MenuLocation
                 .WithColor(Color.red)
                 .Do(() =>
                 {
-                    PermissionSender.SendPermissionRequest(PermissionCommandType.TELEPORT_TO_THEM, player);
+                    PermissionSender.SendPermissionRequest(PermissionCommandType.TELEPORT_TO_THEM, player.SmallID);
                 });
 
             moderationGroup.AddElement<FunctionElement>("Teleport To Me")
                 .WithColor(Color.red)
                 .Do(() =>
                 {
-                    PermissionSender.SendPermissionRequest(PermissionCommandType.TELEPORT_TO_ME, player);
+                    PermissionSender.SendPermissionRequest(PermissionCommandType.TELEPORT_TO_ME, player.SmallID);
                 });
         }
     }
@@ -783,13 +784,13 @@ public static class MenuLocation
         PopulateAdmin(adminPage);
 
         // Update server status
-        if (NetworkInfo.HasServer)
+        if (NetworkManager.HasServer)
         {
-            OnConnect();
+            OnServerEstablished();
         }
         else
         {
-            OnDisconnect();
+            OnServerLost();
         }
     }
 
@@ -831,21 +832,27 @@ public static class MenuLocation
         var cleanupGroup = element.AddElement<GroupElement>("Cleanup");
 
         var despawnAllElement = cleanupGroup.AddElement<FunctionElement>("Despawn All")
-            .Do(() => PooleeUtilities.DespawnAll());
+            .Do(() => { NetworkAssetSpawner.TryDespawnAll(); });
         var playersGroup = element.AddElement<GroupElement>("Players");
 
-        FusionPermissions.FetchPermissionLevel(PlayerIDManager.LocalPlatformID, out var selfLevel, out _);
+        if (!PlayerIDManager.HasLocalPlatformID)
+        {
+            return;
+        }
+
+        var selfLevel = PlayerPermissions.GetLocalPermissionLevel();
+
         var activeLobbyInfo = LobbyInfoManager.LobbyInfo;
 
         var teleportAllElement = playersGroup.AddElement<FunctionElement>("Teleport All")
             .Do(() =>
             {
-                if (FusionPermissions.HasSufficientPermissions(selfLevel, activeLobbyInfo.Teleportation))
+                if (PermissionManager.IsSufficient(selfLevel, activeLobbyInfo.Teleportation))
                 {
                     foreach (var playerId in PlayerIDManager.PlayerIDs)
                     {
-                        if (playerId != PlayerIDManager.LocalSmallID)
-                            PermissionSender.SendPermissionRequest(PermissionCommandType.TELEPORT_TO_ME, playerId);
+                        if (playerId.SmallID != PlayerIDManager.LocalSmallID)
+                            PermissionSender.SendPermissionRequest(PermissionCommandType.TELEPORT_TO_ME, playerId.SmallID);
                     }
                 }
             });

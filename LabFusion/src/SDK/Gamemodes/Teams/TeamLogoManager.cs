@@ -19,10 +19,7 @@ public class TeamLogoManager
     /// </summary>
     public bool ShowTeammateLogos
     {
-        get
-        {
-            return _showTeammateLogos;
-        }
+        get => _showTeammateLogos;
         set
         {
             _showTeammateLogos = value;
@@ -38,10 +35,7 @@ public class TeamLogoManager
     /// </summary>
     public bool ShowOpponentLogos
     {
-        get
-        {
-            return _showOpponentLogos;
-        }
+        get => _showOpponentLogos;
         set
         {
             _showOpponentLogos = value;
@@ -58,8 +52,8 @@ public class TeamLogoManager
     {
         _teamManager = teamManager;
 
-        teamManager.OnAssignedToTeam += OnAssignedToTeam; 
-        teamManager.OnRemovedFromTeam += OnRemovedFromTeam;
+        teamManager.AssignedToTeam += OnAssignedToTeam; 
+        teamManager.RemovedFromTeam += OnRemovedFromTeam;
     }
 
     /// <summary>
@@ -67,8 +61,8 @@ public class TeamLogoManager
     /// </summary>
     public void Unregister()
     {
-        _teamManager.OnAssignedToTeam -= OnAssignedToTeam;
-        _teamManager.OnRemovedFromTeam -= OnRemovedFromTeam;
+        _teamManager.AssignedToTeam -= OnAssignedToTeam;
+        _teamManager.RemovedFromTeam -= OnRemovedFromTeam;
 
         _teamManager = null;
     }
@@ -80,7 +74,7 @@ public class TeamLogoManager
     {
         foreach (var player in PlayerIDManager.PlayerIDs)
         {
-            if (!NetworkPlayerManager.TryGetPlayer(player, out var networkPlayer))
+            if (!NetworkPlayerManager.TryGetPlayer(player.SmallID, out var networkPlayer))
             {
                 continue;
             }

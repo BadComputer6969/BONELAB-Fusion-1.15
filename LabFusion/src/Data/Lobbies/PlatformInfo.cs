@@ -8,19 +8,15 @@ namespace LabFusion.Data;
 public class PlatformInfo : IEquatable<PlatformInfo>
 {
     [JsonPropertyName("platformID")]
-    public ulong PlatformID { get; set; }
+    public ClientPlatformID PlatformID { get; set; }
 
     [JsonPropertyName("platform")]
     public string Platform { get; set; }
 
-    public PlatformInfo(ulong platformID)
+    public PlatformInfo(ClientPlatformID platformID)
     {
         PlatformID = platformID;
-
-        if (NetworkLayerManager.HasLayer)
-        {
-            Platform = NetworkLayerManager.Layer.Platform;
-        }
+        Platform = NetworkLayerManager.Platform;
     }
 
     public bool Equals(PlatformInfo other)

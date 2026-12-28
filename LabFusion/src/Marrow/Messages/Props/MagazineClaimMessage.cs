@@ -11,12 +11,10 @@ namespace LabFusion.Marrow.Messages;
 
 public class MagazineClaimData : INetSerializable
 {
-    public const int Size = sizeof(byte) * 2 + sizeof(ushort);
+    public int? GetSize() => OwnerID.GetSize() + NetworkEntityID.Size + sizeof(byte);
 
-    public int? GetSize() => Size;
-
-    public byte OwnerID;
-    public ushort EntityID;
+    public ClientSmallID OwnerID;
+    public NetworkEntityID EntityID;
     public Handedness Handedness;
 
     public void Serialize(INetSerializer serializer)
@@ -34,7 +32,7 @@ public class MagazineClaimMessage : ModuleMessageHandler
     {
         var data = received.ReadData<MagazineClaimData>();
 
-        var entity = NetworkEntityManager.IDManager.RegisteredEntities.GetEntity(data.EntityID);
+        var entity = NetworkEntityManager.GetEntity(data.EntityID);
 
         if (entity == null)
         {

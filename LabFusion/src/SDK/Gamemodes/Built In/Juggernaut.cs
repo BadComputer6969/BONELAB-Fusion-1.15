@@ -12,8 +12,12 @@ using LabFusion.UI.Popups;
 using LabFusion.SDK.Points;
 using LabFusion.Senders;
 using LabFusion.Utilities;
+using LabFusion.UI.Elements;
 
 using UnityEngine;
+
+using Il2CppTMPro;
+using LabFusion.Marrow.Player;
 
 namespace LabFusion.SDK.Gamemodes;
 
@@ -51,22 +55,25 @@ public class Juggernaut : Gamemode
         public const int MaxPoints = 20;
 
         public const int MaxBits = 1000;
+
+        public const string SurvivorTeamName = "Survivors";
+
+        public const string JuggernautTeamName = "Juggernaut";
     }
 
-    private readonly TeamManager _teamManager = new();
-    public TeamManager TeamManager => _teamManager;
+    public TeamManager TeamManager { get; } = new();
 
-    private readonly Team _survivorTeam = new("Survivors");
-    public Team SurvivorTeam => _survivorTeam;
+    public Team SurvivorTeam { get; } = new(Defaults.SurvivorTeamName);
 
-    private readonly Team _juggernautTeam = new("Juggernaut");
-    public Team JuggernautTeam => _juggernautTeam;
+    public Team JuggernautTeam { get; } = new(Defaults.JuggernautTeamName);
 
-    private readonly PlayerScoreKeeper _juggernautScoreKeeper = new();
-    public PlayerScoreKeeper JuggernautScoreKeeper => _juggernautScoreKeeper;
+    public PlayerScoreKeeper JuggernautScoreKeeper { get; } = new();
 
-    private readonly MusicPlaylist _playlist = new();
-    public MusicPlaylist Playlist => _playlist;
+    public MusicPlaylist Playlist { get; } = new();
+
+    public LabelElement RoleLabel { get; private set; } = null;
+    public LabelElement ObjectiveLabel { get; private set; } = null;
+    public LabelElement ScoreLabel { get; private set; } = null;
 
     private MonoDiscReference _victorySongReference = null;
     private MonoDiscReference _failureSongReference = null;
@@ -89,43 +96,58 @@ public class Juggernaut : Gamemode
         }
     }
 
+    public override UIElement CreateWearableUI()
+    {
+        var root = base.CreateWearableUI();
+
+        var roleObjectiveRoot = CommonGamemodeUI.CreateRoleObjectiveUI(out var roleLabel, out var objectiveLabel);
+
+        RoleLabel = roleLabel;
+        ObjectiveLabel = objectiveLabel;
+
+        ScoreLabel = new LabelElement("Score 0 / 0");
+        roleObjectiveRoot.Add(ScoreLabel);
+
+        root.Add(roleObjectiveRoot);
+
+        UpdateLabels();
+
+        return root;
+    }
+
     public override void OnGamemodeRegistered()
     {
         TeamManager.Register(this);
         TeamManager.AddTeam(SurvivorTeam);
         TeamManager.AddTeam(JuggernautTeam);
 
-        TeamManager.OnAssignedToTeam += OnAssignedToTeam;
-        TeamManager.OnRemovedFromTeam += OnRemovedFromTeam;
+        TeamManager.AssignedToTeam += OnAssignedToTeam;
+        TeamManager.RemovedFromTeam += OnRemovedFromTeam;
 
-        MultiplayerHooking.OnPlayerAction += OnPlayerAction;
-        MultiplayerHooking.OnPlayerJoined += OnPlayerJoin;
-        MultiplayerHooking.OnPlayerLeft += OnPlayerLeave;
+        PlayerInteractManager.PlayersInteracted += OnPlayersInteracted;
 
         // Register score keeper
         JuggernautScoreKeeper.Register(Metadata);
-        JuggernautScoreKeeper.OnPlayerScoreChanged += OnScoreChanged;
+        JuggernautScoreKeeper.PlayerScoreChanged += OnScoreChanged;
     }
 
     public override void OnGamemodeUnregistered()
     {
         TeamManager.Unregister();
 
-        TeamManager.OnAssignedToTeam -= OnAssignedToTeam;
-        TeamManager.OnRemovedFromTeam -= OnRemovedFromTeam;
+        TeamManager.AssignedToTeam -= OnAssignedToTeam;
+        TeamManager.RemovedFromTeam -= OnRemovedFromTeam;
 
-        MultiplayerHooking.OnPlayerAction -= OnPlayerAction;
-        MultiplayerHooking.OnPlayerJoined -= OnPlayerJoin;
-        MultiplayerHooking.OnPlayerLeft -= OnPlayerLeave;
+        PlayerInteractManager.PlayersInteracted -= OnPlayersInteracted;
 
         // Unregister score keeper
         JuggernautScoreKeeper.Unregister();
-        JuggernautScoreKeeper.OnPlayerScoreChanged -= OnScoreChanged;
+        JuggernautScoreKeeper.PlayerScoreChanged -= OnScoreChanged;
     }
 
     public override void OnGamemodeStarted()
     {
-        if (NetworkInfo.IsHost)
+        if (ServerManager.IsServerRunning)
         {
             JuggernautScoreKeeper.ResetScores();
 
@@ -154,7 +176,7 @@ public class Juggernaut : Gamemode
 
         CheckFinalScore();
 
-        if (NetworkInfo.IsHost)
+        if (ServerManager.IsServerRunning)
         {
             ClearTeams();
         }
@@ -258,36 +280,66 @@ public class Juggernaut : Gamemode
         Playlist.Shuffle();
     }
 
-    private void OnPlayerAction(PlayerID player, PlayerActionType type, PlayerID otherPlayer = null)
+    public static string GetTeamRole(Team team)
+    {
+        if (team == null)
+        {
+            return "No Role";
+        }
+
+        return team.TeamName switch
+        {
+            Defaults.JuggernautTeamName => "Juggernaut",
+            Defaults.SurvivorTeamName => "Survivor",
+            _ => team.TeamName,
+        };
+    }
+
+    public static string GetTeamObjective(Team team)
+    {
+        if (team == null)
+        {
+            return "No Objective";
+        }
+
+        return team.TeamName switch
+        {
+            Defaults.JuggernautTeamName => "Kill the Survivors",
+            Defaults.SurvivorTeamName => "Kill the Juggernaut and Gain its Power",
+            _ => "Unknown Objective",
+        };
+    }
+
+    private void OnPlayersInteracted(PlayerID playerID, PlayerID otherPlayerID, PlayerInteractType type)
     {
         if (!IsStarted)
         {
             return;
         }
 
-        if (!NetworkInfo.IsHost)
+        if (!ServerManager.IsServerRunning)
         {
             return;
         }
 
-        if (type != PlayerActionType.DYING_BY_OTHER_PLAYER)
+        if (type != PlayerInteractType.KilledByOtherPlayer)
         {
             return;
         }
 
-        bool selfKill = player == otherPlayer;
+        bool selfKill = playerID == otherPlayerID;
 
-        bool juggernautWasKilled = TeamManager.GetPlayerTeam(player) == JuggernautTeam;
+        bool juggernautWasKilled = TeamManager.GetPlayerTeam(playerID) == JuggernautTeam;
 
-        bool juggernautGotKill = TeamManager.GetPlayerTeam(otherPlayer) == JuggernautTeam;
+        bool juggernautGotKill = TeamManager.GetPlayerTeam(otherPlayerID) == JuggernautTeam;
 
         if (selfKill)
         {
             // Juggernaut killed themselves? Give the title to a random player
             if (juggernautWasKilled && PlayerIDManager.HasOtherPlayers)
             {
-                var otherPlayers = PlayerIDManager.PlayerIDs.Where(id => id.SmallID != player.SmallID);
-                SwapJuggernaut(otherPlayers.GetRandom(), player);
+                var otherPlayers = PlayerIDManager.PlayerIDs.Where(id => id.SmallID != playerID.SmallID);
+                SwapJuggernaut(otherPlayers.GetRandom(), playerID);
             }
 
             return;
@@ -296,16 +348,16 @@ public class Juggernaut : Gamemode
         // Juggernaut was killed?
         if (juggernautWasKilled)
         {
-            SwapJuggernaut(otherPlayer, player);
+            SwapJuggernaut(otherPlayerID, playerID);
         }
 
         // Juggernaut killed the player?
         if (juggernautGotKill)
         {
-            var score = JuggernautScoreKeeper.GetScore(otherPlayer);
+            var score = JuggernautScoreKeeper.GetScore(otherPlayerID);
             var nextScore = score + 1;
 
-            JuggernautScoreKeeper.SetScore(otherPlayer, nextScore);
+            JuggernautScoreKeeper.SetScore(otherPlayerID, nextScore);
 
             if (nextScore >= Defaults.MaxPoints)
             {
@@ -314,31 +366,31 @@ public class Juggernaut : Gamemode
         }
     }
 
-    private void OnPlayerJoin(PlayerID playerId)
+    protected override void OnPlayerJoined(PlayerID playerID)
     {
-        if (!IsStarted || !NetworkInfo.IsHost)
+        if (!ServerManager.IsServerRunning)
         {
             return;
         }
 
-        TeamManager.TryAssignTeam(playerId, SurvivorTeam);
+        TeamManager.TryAssignTeam(playerID, SurvivorTeam);
     }
 
-    private void OnPlayerLeave(PlayerID playerId)
+    protected override void OnPlayerLeft(PlayerID playerID)
     {
-        if (!IsStarted || !NetworkInfo.IsHost)
+        if (!ServerManager.IsServerRunning)
         {
             return;
         }
 
-        bool isJuggernaut = TeamManager.GetPlayerTeam(playerId) == JuggernautTeam;
+        bool isJuggernaut = TeamManager.GetPlayerTeam(playerID) == JuggernautTeam;
 
         if (isJuggernaut)
         {
             TeamManager.TryAssignTeam(PlayerIDManager.PlayerIDs.GetRandom(), JuggernautTeam);
         }
 
-        TeamManager.TryUnassignTeam(playerId);
+        TeamManager.TryUnassignTeam(playerID);
     }
 
     private void CheckFinalScore()
@@ -349,6 +401,8 @@ public class Juggernaut : Gamemode
         var thirdPlace = JuggernautScoreKeeper.GetPlayerByPlace(2);
 
         var selfPlace = JuggernautScoreKeeper.GetPlace(PlayerIDManager.LocalID) + 1;
+        var ordinalPlace = selfPlace.ToOrdinal();
+
         var selfScore = JuggernautScoreKeeper.GetScore(PlayerIDManager.LocalID);
 
         string message = "No one scored points!";
@@ -368,9 +422,9 @@ public class Juggernaut : Gamemode
             message += $"Third Place: {name} (Score: {JuggernautScoreKeeper.GetScore(thirdPlace)}) \n";
         }
 
-        if (selfPlace != -1 && selfPlace > 3)
+        if (selfPlace > 3)
         {
-            message += $"Your Place: {selfPlace} (Score: {selfScore})";
+            message += $"Your Place: {ordinalPlace} (Score: {selfScore})";
         }
 
         // Play victory/failure sounds
@@ -427,6 +481,11 @@ public class Juggernaut : Gamemode
 
     private void OnScoreChanged(PlayerID player, int score)
     {
+        if (player.IsMe)
+        {
+            UpdateScoreLabel();
+        }
+
         if (score == 0)
         {
             return;
@@ -482,7 +541,7 @@ public class Juggernaut : Gamemode
 
     private void OnRemovedFromTeam(PlayerID player, Team team)
     {
-        if (team == JuggernautTeam && NetworkPlayerManager.TryGetPlayer(player, out var networkPlayer))
+        if (team == JuggernautTeam && NetworkPlayerManager.TryGetPlayer(player.SmallID, out var networkPlayer))
         {
             networkPlayer.HealthBar.Visible = false;
         }
@@ -524,6 +583,8 @@ public class Juggernaut : Gamemode
 
             LocalAvatar.HeightOverride = Defaults.JuggernautHeight;
         }
+
+        UpdateLabels();
     }
 
     private void OnOtherAssignedToTeam(PlayerID player, Team team)
@@ -546,7 +607,7 @@ public class Juggernaut : Gamemode
             healthBarVisible = true;
         }
 
-        if (NetworkPlayerManager.TryGetPlayer(player, out var networkPlayer))
+        if (NetworkPlayerManager.TryGetPlayer(player.SmallID, out var networkPlayer))
         {
             networkPlayer.HealthBar.Visible = healthBarVisible;
         }
@@ -584,5 +645,42 @@ public class Juggernaut : Gamemode
     private void ClearTeams()
     {
         TeamManager.UnassignAllPlayers();
+    }
+
+    private void UpdateLabels()
+    {
+        UpdateRoleLabel();
+        UpdateObjectiveLabel();
+        UpdateScoreLabel();
+    }
+
+    private void UpdateRoleLabel()
+    {
+        if (RoleLabel == null)
+        {
+            return;
+        }
+
+        RoleLabel.Text = GetTeamRole(TeamManager.GetLocalTeam());
+    }
+
+    private void UpdateObjectiveLabel()
+    {
+        if (ObjectiveLabel == null)
+        {
+            return;
+        }
+
+        ObjectiveLabel.Text = GetTeamObjective(TeamManager.GetLocalTeam());
+    }
+
+    private void UpdateScoreLabel()
+    {
+        if (ScoreLabel == null)
+        {
+            return;
+        }
+
+        ScoreLabel.Text = $"Score {JuggernautScoreKeeper.GetScore(PlayerIDManager.LocalID)} / {Defaults.MaxPoints}";
     }
 }

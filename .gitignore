@@ -351,7 +351,6 @@ MigrationBackup/
 .ionide/
 
 # Fusion Build Results
-LabFusion/FusionBundles/Assets/AssetBundles/
 [Bb]uilt[Pp]allets
 
 # Fusion Staging
@@ -359,4 +358,12 @@ Staging/Thunderstore/Mods
 Staging/Thunderstore/Plugins
 
 # Auto Generated
-LabFusion/FusionBundles/Assets/AddressableAssetsData
+**/Assets/AddressableAssetsData
+**/_MarrowAssets/PackedAssets
+**/_MarrowAssets/PackedAssets.meta
+
+# Jetbrains Rider
+/.idea
+
+# Fusion Resources
+!**/FusionResources/**

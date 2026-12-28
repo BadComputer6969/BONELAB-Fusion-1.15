@@ -19,12 +19,17 @@ using LabFusion.Extensions;
 using LabFusion.UI.Popups;
 using LabFusion.SDK.Points;
 using LabFusion.Marrow.Pool;
-using LabFusion.Senders;
+using LabFusion.UI.Elements;
+using LabFusion.UI.Styles;
+using LabFusion.UI.Resources;
+using LabFusion.Marrow.Rig;
 
 using UnityEngine;
 
 using System.Text.Json.Serialization;
 using System.Text.Json;
+
+using Il2CppTMPro;
 
 namespace LabFusion.SDK.Gamemodes;
 
@@ -34,7 +39,7 @@ public class SmashBones : Gamemode
     public struct DamageInfo
     {
         [JsonPropertyName("platformID")]
-        public ulong PlatformID { get; set; }
+        public ClientPlatformID PlatformID { get; set; }
 
         [JsonPropertyName("damage")]
         public float Damage { get; set; }
@@ -44,7 +49,7 @@ public class SmashBones : Gamemode
     public struct DeathInfo
     {
         [JsonPropertyName("platformID")]
-        public ulong PlatformID { get; set; }
+        public ClientPlatformID PlatformID { get; set; }
 
         [JsonPropertyName("position")]
         public JsonVector3 Position { get; set; }
@@ -133,29 +138,25 @@ public class SmashBones : Gamemode
         }
     }
 
-    private readonly MusicPlaylist _playlist = new();
-    public MusicPlaylist Playlist => _playlist;
+    public MusicPlaylist Playlist { get; } = new();
 
-    private readonly PlayerScoreKeeper _playerScoreKeeper = new();
-    public PlayerScoreKeeper PlayerScoreKeeper => _playerScoreKeeper;
+    public PlayerScoreKeeper PlayerScoreKeeper { get; } = new();
 
-    private readonly PlayerScoreKeeper _playerStocksKeeper = new();
-    public PlayerScoreKeeper PlayerStocksKeeper => _playerStocksKeeper;
+    public PlayerScoreKeeper PlayerStocksKeeper { get; } = new();
 
-    private readonly MetadataPlayerDictionary<MetadataFloat> _playerDamageKeeper = new();
-    public MetadataPlayerDictionary<MetadataFloat> PlayerDamageKeeper => _playerDamageKeeper;
+    public MetadataPlayerDictionary<MetadataFloat> PlayerDamageKeeper { get; } = new();
 
-    private readonly TeamManager _teamManager = new();
-    public TeamManager TeamManager => _teamManager;
+    public TeamManager TeamManager { get; } = new();
 
-    private readonly Team _freeForAllTeam = new("Free For All");
-    public Team FreeForAllTeam => _freeForAllTeam;
+    public Team FreeForAllTeam { get; } = new("Free For All");
 
-    private readonly Team _spectatorTeam = new("Spectators");
-    public Team SpectatorTeam => _spectatorTeam;
+    public Team SpectatorTeam { get; } = new("Spectators");
 
     public TriggerEvent PlayerDamageEvent { get; set; }
     public TriggerEvent PlayerDeathEvent { get; set; }
+
+    public LabelElement PercentLabel { get; private set; } = null;
+    public LabelElement StocksLabel { get; private set; } = null;
 
     private int _previousStocks = -1;
 
@@ -190,6 +191,42 @@ public class SmashBones : Gamemode
         return group;
     }
 
+    public override UIElement CreateWearableUI()
+    {
+        var root = base.CreateWearableUI();
+
+        var statsColumn = new UIElement();
+        statsColumn.Style.FontSize = Length.FromRatio(2f);
+        statsColumn.Style.FontStyle = FontStyles.Bold;
+        statsColumn.Style.TextAlignment = TextAlignmentOptions.Center;
+        statsColumn.Style.AlignItems = Align.Center;
+
+        PercentLabel = new LabelElement("0%");
+        statsColumn.Add(PercentLabel);
+
+        var stocksRow = new UIElement();
+        stocksRow.Style.Direction = Direction.Row;
+        stocksRow.Style.AlignItems = Align.Center;
+
+        var stocksIcon = new UIElement();
+        stocksIcon.Style.BackgroundImage = UIResources.GetCommonIcon(CommonIcons.SkullRetro);
+        stocksIcon.Style.Height = 50f;
+        stocksIcon.Style.Width = 50f;
+        stocksRow.Add(stocksIcon);
+
+        StocksLabel = new LabelElement("x0");
+        StocksLabel.Style.Margins = new BorderOffsets(5, 5, 0, 0);
+        stocksRow.Add(StocksLabel);
+
+        statsColumn.Add(stocksRow);
+
+        root.Add(statsColumn);
+
+        UpdateLabels();
+
+        return root;
+    }
+
     public override bool CheckReadyConditions()
     {
         return PlayerIDManager.PlayerCount >= MinimumPlayers;
@@ -198,23 +235,23 @@ public class SmashBones : Gamemode
     public override void OnGamemodeRegistered()
     {
         PlayerDamageEvent = new TriggerEvent("PlayerDamage", Relay, false);
-        PlayerDamageEvent.OnTriggeredWithValue += OnPlayerDamageEvent;
+        PlayerDamageEvent.TriggeredWithValue += OnPlayerDamageEvent;
 
         PlayerDeathEvent = new TriggerEvent("PlayerDeath", Relay, false);
-        PlayerDeathEvent.OnTriggeredWithValue += OnPlayerDeathEvent;
+        PlayerDeathEvent.TriggeredWithValue += OnPlayerDeathEvent;
 
         // Register teams
         TeamManager.Register(this);
         TeamManager.AddTeam(FreeForAllTeam);
         TeamManager.AddTeam(SpectatorTeam);
-        TeamManager.OnAssignedToTeam += OnAssignedToTeam;
-        TeamManager.OnRemovedFromTeam += OnRemovedFromTeam;
+        TeamManager.AssignedToTeam += OnAssignedToTeam;
+        TeamManager.RemovedFromTeam += OnRemovedFromTeam;
 
         // Register keepers
         PlayerScoreKeeper.Register(Metadata);
 
         PlayerStocksKeeper.Register(Metadata, CommonKeys.LivesKey);
-        PlayerStocksKeeper.OnPlayerScoreChanged += OnLivesChanged;
+        PlayerStocksKeeper.PlayerScoreChanged += OnLivesChanged;
 
         PlayerDamageKeeper.Register(Metadata, CommonKeys.DamageKey);
         PlayerDamageKeeper.OnPlayerVariableChanged += OnDamageChanged;
@@ -228,14 +265,14 @@ public class SmashBones : Gamemode
 
         // Unregister teams
         TeamManager.Unregister();
-        TeamManager.OnAssignedToTeam -= OnAssignedToTeam;
-        TeamManager.OnRemovedFromTeam -= OnRemovedFromTeam;
+        TeamManager.AssignedToTeam -= OnAssignedToTeam;
+        TeamManager.RemovedFromTeam -= OnRemovedFromTeam;
 
         // Unregister keepers
         PlayerScoreKeeper.Unregister();
 
         PlayerStocksKeeper.Unregister();
-        PlayerStocksKeeper.OnPlayerScoreChanged -= OnLivesChanged;
+        PlayerStocksKeeper.PlayerScoreChanged -= OnLivesChanged;
 
         PlayerDamageKeeper.Unregister();
         PlayerDamageKeeper.OnPlayerVariableChanged -= OnDamageChanged;
@@ -248,10 +285,10 @@ public class SmashBones : Gamemode
         bool spectator = team == SpectatorTeam;
         bool selfSpectator = TeamManager.GetLocalTeam() == SpectatorTeam;
 
-        if (NetworkPlayerManager.TryGetPlayer(player, out var networkPlayer))
+        if (NetworkPlayerManager.TryGetPlayer(player.SmallID, out var networkPlayer))
         {
             networkPlayer.LivesBar.Visible = !spectator;
-            networkPlayer.ForceHide = spectator && !selfSpectator;
+            networkPlayer.NetworkRig.ForceHide = spectator && !selfSpectator;
         }
 
         if (player.IsMe)
@@ -262,10 +299,10 @@ public class SmashBones : Gamemode
 
     private void OnRemovedFromTeam(PlayerID player, Team team)
     {
-        if (NetworkPlayerManager.TryGetPlayer(player, out var networkPlayer))
+        if (NetworkPlayerManager.TryGetPlayer(player.SmallID, out var networkPlayer))
         {
             networkPlayer.LivesBar.Visible = false;
-            networkPlayer.ForceHide = false;
+            networkPlayer.NetworkRig.ForceHide = false;
         }
     }
 
@@ -289,14 +326,14 @@ public class SmashBones : Gamemode
                 continue;
             }
 
-            if (!NetworkPlayerManager.TryGetPlayer(player, out var networkPlayer))
+            if (!NetworkPlayerManager.TryGetPlayer(player.SmallID, out var networkPlayer))
             {
                 continue;
             }
 
             bool spectator = TeamManager.GetPlayerTeam(player) == SpectatorTeam;
 
-            networkPlayer.ForceHide = spectator && !selfSpectator;
+            networkPlayer.NetworkRig.ForceHide = spectator && !selfSpectator;
         }
     }
 
@@ -341,7 +378,7 @@ public class SmashBones : Gamemode
 
         PlayerDamageEvent.TryInvoke(JsonSerializer.Serialize(new DamageInfo()
         {
-            PlatformID = PlayerIDManager.LocalPlatformID,
+            PlatformID = PlayerIDManager.LocalPlatformID.Value,
             Damage = damage,
         }));
 
@@ -439,16 +476,16 @@ public class SmashBones : Gamemode
 
     private void OnPlayerDamageEvent(string value)
     {
-        if (!IsStarted || !NetworkInfo.IsHost)
+        if (!IsStarted || !ServerManager.IsServerRunning)
         {
             return;
         }
 
         var damageInfo = JsonSerializer.Deserialize<DamageInfo>(value);
 
-        var playerId = PlayerIDManager.GetPlayerID(damageInfo.PlatformID);
+        var playerID = PlayerIDManager.GetPlayerID(damageInfo.PlatformID);
 
-        PlayerDamageKeeper.GetVariable(playerId).SetValue(damageInfo.Damage);
+        PlayerDamageKeeper.GetVariable(playerID).SetValue(damageInfo.Damage);
     }
 
     private void OnPlayerDeathEvent(string value)
@@ -462,7 +499,7 @@ public class SmashBones : Gamemode
 
         var playerID = PlayerIDManager.GetPlayerID(deathInfo.PlatformID);
 
-        if (NetworkInfo.IsHost)
+        if (ServerManager.IsServerRunning)
         {
             var stocks = PlayerStocksKeeper.GetScore(playerID);
 
@@ -485,7 +522,10 @@ public class SmashBones : Gamemode
 
         SpawnExplosion(deathInfo.Position.ToUnityVector3(), -deathInfo.Direction.ToUnityVector3());
 
-        MultiplayerHooking.InvokeOnPlayerAction(playerID, PlayerActionType.DEATH);
+        if (NetworkBeingManager.TryGetNetworkRig(new NetworkEntityReference(new NetworkEntityID((ushort)playerID.SmallID)), out var networkRig))
+        {
+            RigActionManager.OnRigAction(networkRig, RigActionType.Death);
+        }
     }
 
     private void OnLivesChanged(PlayerID playerID, int lives)
@@ -495,7 +535,7 @@ public class SmashBones : Gamemode
             return;
         }
 
-        if (NetworkPlayerManager.TryGetPlayer(playerID, out var networkPlayer))
+        if (NetworkPlayerManager.TryGetPlayer(playerID.SmallID, out var networkPlayer))
         {
             networkPlayer.LivesBar.Lives = lives;
         }
@@ -505,7 +545,7 @@ public class SmashBones : Gamemode
             OnSelfLivesChanged(lives);
         }
 
-        if (NetworkInfo.IsHost && lives <= 0)
+        if (ServerManager.IsServerRunning && lives <= 0)
         {
             _latestScore++;
             PlayerScoreKeeper.SetScore(playerID, _latestScore);
@@ -581,6 +621,8 @@ public class SmashBones : Gamemode
         }
 
         _previousStocks = lives;
+
+        UpdateStocksLabel();
     }
 
     private void OnDamageChanged(PlayerID player, MetadataFloat damage)
@@ -590,9 +632,14 @@ public class SmashBones : Gamemode
             return;
         }
 
-        if (NetworkPlayerManager.TryGetPlayer(player, out var networkPlayer))
+        if (NetworkPlayerManager.TryGetPlayer(player.SmallID, out var networkPlayer))
         {
             networkPlayer.LivesBar.Damage = damage.GetValue();
+        }
+
+        if (player.IsMe)
+        {
+            UpdatePercentLabel();
         }
     }
 
@@ -610,7 +657,7 @@ public class SmashBones : Gamemode
 
         DeathTrigger.OnKillPlayer += OnKillPlayer;
 
-        if (NetworkInfo.IsHost)
+        if (ServerManager.IsServerRunning)
         {
             PlayerScoreKeeper.ResetScores();
             _latestScore = 0;
@@ -643,7 +690,7 @@ public class SmashBones : Gamemode
 
     protected override void OnPlayerJoined(PlayerID playerID)
     {
-        if (NetworkInfo.IsHost)
+        if (ServerManager.IsServerRunning)
         {
             PlayerStocksKeeper.SetScore(playerID, 0);
             PlayerScoreKeeper.SetScore(playerID, 0);
@@ -655,7 +702,7 @@ public class SmashBones : Gamemode
 
     protected override void OnPlayerLeft(PlayerID playerID)
     {
-        if (NetworkInfo.IsHost)
+        if (ServerManager.IsServerRunning)
         {
             CheckFreeForAllStocksVictory();
         }
@@ -686,7 +733,7 @@ public class SmashBones : Gamemode
 
         CheckFinalScore();
 
-        if (NetworkInfo.IsHost)
+        if (ServerManager.IsServerRunning)
         {
             GamemodeDropper.DespawnItems();
         }
@@ -700,6 +747,7 @@ public class SmashBones : Gamemode
         var thirdPlace = PlayerScoreKeeper.GetPlayerByPlace(2);
 
         var selfPlace = PlayerScoreKeeper.GetPlace(PlayerIDManager.LocalID) + 1;
+        var ordinalPlace = selfPlace.ToOrdinal();
 
         string message = "No one ran out of stocks!";
 
@@ -718,9 +766,9 @@ public class SmashBones : Gamemode
             message += $"Third Place: {name} \n";
         }
 
-        if (selfPlace != -1 && selfPlace > 3)
+        if (selfPlace > 3)
         {
-            message += $"Your Place: {selfPlace}";
+            message += $"Your Place: {ordinalPlace}";
         }
 
         // Play victory/failure sounds
@@ -796,7 +844,7 @@ public class SmashBones : Gamemode
 
         PlayerDeathEvent.TryInvoke(JsonSerializer.Serialize(new DeathInfo()
         {
-            PlatformID = PlayerIDManager.LocalPlatformID,
+            PlatformID = PlayerIDManager.LocalPlatformID.Value,
             Position = new(pelvis.position),
             Direction = new(pelvis.velocity.normalized),
         }));
@@ -856,7 +904,7 @@ public class SmashBones : Gamemode
             ApplyDoubleJump(rigManager);
         }
 
-        if (NetworkInfo.IsHost && Defaults.DropItems)
+        if (ServerManager.IsServerRunning && Defaults.DropItems)
         {
             UpdateItemDroppers();
         }
@@ -1173,5 +1221,36 @@ public class SmashBones : Gamemode
         }
 
         LocalAudioPlayer.Play2dOneShot(new AudioReference(stingerReference), LocalAudioPlayer.MusicSettings);
+    }
+
+    private void UpdateLabels()
+    {
+        UpdatePercentLabel();
+        UpdateStocksLabel();
+    }
+
+    private void UpdatePercentLabel()
+    {
+        if (PercentLabel == null)
+        {
+            return;
+        }
+
+        var damage = PlayerDamageKeeper.GetVariable(PlayerIDManager.LocalID).GetValue();
+
+        PercentLabel.Text = $"{Mathf.RoundToInt(damage)}%";
+        PercentLabel.Style.TextColor = Color.Lerp(Color.white, new Color(0.6f, 0f, 0f, 1f), damage / 300f);
+    }
+
+    private void UpdateStocksLabel()
+    {
+        if (StocksLabel == null)
+        {
+            return;
+        }
+
+        var stocks = PlayerStocksKeeper.GetScore(PlayerIDManager.LocalID);
+
+        StocksLabel.Text = $"x{stocks}";
     }
 }

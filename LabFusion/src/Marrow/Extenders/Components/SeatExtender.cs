@@ -2,6 +2,8 @@
 using LabFusion.Player;
 using LabFusion.Network;
 using LabFusion.Entities;
+using LabFusion.Marrow.Extensions;
+using LabFusion.Marrow.Messages;
 
 using Il2CppSLZ.Marrow;
 
@@ -11,6 +13,8 @@ public class SeatExtender : EntityComponentArrayExtender<Seat>
 {
     public static readonly FusionComponentCache<Seat, NetworkEntity> Cache = new();
 
+    public IMarrowEntityExtender MarrowEntityExtender { get; set; } = null;
+
     protected override void OnRegister(NetworkEntity entity, Seat[] components)
     {
         foreach (var component in components)
@@ -18,7 +22,14 @@ public class SeatExtender : EntityComponentArrayExtender<Seat>
             Cache.Add(component, entity);
         }
 
-        entity.OnEntityDataCatchup += OnEntityDataCatchup;
+        entity.EntityDataCatchingUp += OnEntityDataCatchup;
+
+        MarrowEntityExtender = entity.GetExtender<IMarrowEntityExtender>();
+
+        if (MarrowEntityExtender != null)
+        {
+            MarrowEntityExtender.OnAfterTeleportToPose += OnAfterTeleportToPose;
+        }
     }
 
     protected override void OnUnregister(NetworkEntity entity, Seat[] components)
@@ -28,7 +39,13 @@ public class SeatExtender : EntityComponentArrayExtender<Seat>
             Cache.Remove(component);
         }
 
-        entity.OnEntityDataCatchup -= OnEntityDataCatchup;
+        entity.EntityDataCatchingUp -= OnEntityDataCatchup;
+
+        if (MarrowEntityExtender != null)
+        {
+            MarrowEntityExtender.OnAfterTeleportToPose -= OnAfterTeleportToPose;
+            MarrowEntityExtender = null;
+        }
     }
 
     private void OnEntityDataCatchup(NetworkEntity entity, PlayerID player)
@@ -41,23 +58,34 @@ public class SeatExtender : EntityComponentArrayExtender<Seat>
 
     private void OnEntityDataCatchup(Seat seat, NetworkEntity entity, PlayerID player)
     {
-        if (seat.rigManager == null)
+        var rigManager = seat.rigManager;
+
+        if (rigManager == null)
         {
             return;
         }
 
-        if (!NetworkPlayerManager.TryGetPlayer(seat.rigManager, out var seatedPlayer))
+        if (!NetworkRig.Cache.TryGet(rigManager, out var networkRig))
         {
             return;
         }
 
-        var data = new PlayerRepSeatData()
+        // TODO: Move this to be catchup on the rig because clients can sometimes own seats even when other players are in them!
+        var data = new RigSeatData()
         {
-            SeatID = entity.ID,
-            SeatIndex = (byte)GetIndex(seat).Value,
-            IsIngress = true,
+            RigReference = new(networkRig.NetworkEntity),
+            SeatReference = ComponentIndexData.CreateFromEntity(entity.ID, GetIndex(seat).Value),
+            IsSeated = true,
         };
 
-        MessageRelay.RelayNative(data, NativeMessageTag.PlayerRepSeat, new MessageRoute(player.SmallID, NetworkChannel.Reliable));
+        ClientManager.RelayModule<RigSeatMessage, RigSeatData>(data, new MessageRoute(player.SmallID, NetworkChannel.Reliable));
+    }
+
+    private void OnAfterTeleportToPose()
+    {
+        foreach (var component in Components)
+        {
+            component.TeleportRigToSeat();
+        }
     }
 }

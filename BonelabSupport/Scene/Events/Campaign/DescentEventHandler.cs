@@ -38,10 +38,10 @@ public struct DescentElevatorEvent
 
 public struct DescentNooseEvent
 {
-    public byte PlayerId;
+    public ClientSmallID PlayerId;
     public DescentNooseType Type;
 
-    public DescentNooseEvent(byte playerId, DescentNooseType type)
+    public DescentNooseEvent(ClientSmallID playerId, DescentNooseType type)
     {
         this.PlayerId = playerId;
         this.Type = type;
@@ -84,7 +84,7 @@ public class DescentEventHandler : GamemodeLevelEventHandler
     {
         var value = new DescentIntroEvent(selectionNumber, type);
 
-        if (NetworkInfo.IsHost)
+        if (ServerManager.IsServerRunning)
         {
             _introEvents.Add(value);
         }
@@ -92,11 +92,11 @@ public class DescentEventHandler : GamemodeLevelEventHandler
         return value;
     }
 
-    public static DescentNooseEvent CreateNooseEvent(byte smallId, DescentNooseType type)
+    public static DescentNooseEvent CreateNooseEvent(ClientSmallID smallId, DescentNooseType type)
     {
         var value = new DescentNooseEvent(smallId, type);
 
-        if (NetworkInfo.IsHost)
+        if (ServerManager.IsServerRunning)
         {
             _nooseEvents.Add(value);
         }
@@ -108,7 +108,7 @@ public class DescentEventHandler : GamemodeLevelEventHandler
     {
         var value = new DescentElevatorEvent(type);
 
-        if (NetworkInfo.IsHost)
+        if (ServerManager.IsServerRunning)
         {
             _elevatorEvents.Add(value);
         }
@@ -170,19 +170,19 @@ public class DescentEventHandler : GamemodeLevelEventHandler
         // Send all intro events
         foreach (var intro in _introEvents)
         {
-            MessageRelay.RelayModule<DescentIntroMessage, DescentIntroData>(new DescentIntroData() { Type = intro.Type, SelectionNumber = (byte)intro.SelectionNumber }, new MessageRoute(playerID.SmallID, NetworkChannel.Reliable));
+            ClientManager.RelayModule<DescentIntroMessage, DescentIntroData>(new DescentIntroData() { Type = intro.Type, SelectionNumber = (byte)intro.SelectionNumber }, new MessageRoute(playerID.SmallID, NetworkChannel.Reliable));
         }
 
         // Send all noose events
         foreach (var noose in _nooseEvents)
         {
-            MessageRelay.RelayModule<DescentNooseMessage, DescentNooseData>(new DescentNooseData() { Type = noose.Type, PlayerId = noose.PlayerId }, new MessageRoute(playerID.SmallID, NetworkChannel.Reliable));
+            ClientManager.RelayModule<DescentNooseMessage, DescentNooseData>(new DescentNooseData() { Type = noose.Type, PlayerId = noose.PlayerId }, new MessageRoute(playerID.SmallID, NetworkChannel.Reliable));
         }
 
         // Send all elevator events
         foreach (var elevator in _elevatorEvents)
         {
-            MessageRelay.RelayModule<DescentElevatorMessage, DescentElevatorData>(new DescentElevatorData() { Type = elevator.Type }, new MessageRoute(playerID.SmallID, NetworkChannel.Reliable));
+            ClientManager.RelayModule<DescentElevatorMessage, DescentElevatorData>(new DescentElevatorData() { Type = elevator.Type }, new MessageRoute(playerID.SmallID, NetworkChannel.Reliable));
         }
     }
 }

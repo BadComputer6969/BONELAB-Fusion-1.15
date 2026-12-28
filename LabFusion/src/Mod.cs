@@ -4,25 +4,24 @@ using LabFusion.Data;
 using LabFusion.Network;
 using LabFusion.Utilities;
 using LabFusion.Scene;
-using LabFusion.Grabbables;
 using LabFusion.Preferences;
 using LabFusion.SDK.Gamemodes;
 using LabFusion.SDK.Points;
 using LabFusion.SDK.Achievements;
 using LabFusion.Voice;
 using LabFusion.SDK.Lobbies;
-using LabFusion.SDK.Cosmetics;
 using LabFusion.Entities;
 using LabFusion.Downloading.ModIO;
 using LabFusion.Downloading;
 using LabFusion.Menu;
 using LabFusion.SDK.Modules;
-using LabFusion.Representation;
 using LabFusion.Player;
-using LabFusion.RPC;
+using LabFusion.Rpc;
 using LabFusion.UI.Popups;
 using LabFusion.Safety;
 using LabFusion.Support;
+using LabFusion.Math;
+using LabFusion.Marrow;
 
 #if DEBUG
 using LabFusion.Debugging;
@@ -31,7 +30,6 @@ using LabFusion.Debugging;
 using MelonLoader;
 
 using Il2CppSLZ.Bonelab;
-using Il2CppSLZ.Marrow.Warehouse;
 using Il2CppSLZ.Marrow;
 
 namespace LabFusion;
@@ -46,10 +44,10 @@ public struct FusionVersion
     public const string VersionString = "0.0.0";
 #else
     public const byte VersionMajor = 1;
-    public const byte VersionMinor = 14;
-    public const short VersionPatch = 1;
+    public const byte VersionMinor = 15;
+    public const short VersionPatch = 0;
 
-    public const string VersionString = "1.14.1";
+    public const string VersionString = "1.15.0";
 #endif
 }
 
@@ -76,18 +74,10 @@ public class FusionMod : MelonMod
         Instance = this;
         FusionAssembly = MelonAssembly.Assembly;
 
-        // Delete temporary downloads from the last session
-        ModDownloadManager.DeleteTemporaryDirectories();
-
         // Prepare the data path for writing files
-        PersistentData.OnPathInitialize();
+        PersistentData.InitializePath();
         
-        // Load APIs
-        SteamAPILoader.OnLoadSteamAPI();
-
         // Initialize data and hooks
-        PDController.OnInitializeMelon();
-        PointItemManager.HookEvents();
         RpcManager.OnInitialize();
     }
 
@@ -98,16 +88,15 @@ public class FusionMod : MelonMod
         ListLoader.OnInitializeMelon();
 
         // Initialize player
-        LocalPlayer.OnInitializeMelon();
-        VoiceSourceManager.OnInitializeMelon();
+        LocalPlayer.Initialize();
+        VoiceSourceManager.Initialize();
 
         // Register base modules
         InitializeBaseModules();
 
         // Register our base handlers
         NativeMessageHandler.RegisterHandlersFromAssembly(FusionAssembly);
-        GrabGroupHandler.RegisterHandlersFromAssembly(FusionAssembly);
-        NetworkLayer.RegisterLayersFromAssembly(FusionAssembly);
+        NetworkLayerManager.LoadLayers(FusionAssembly);
         GamemodeRegistration.LoadGamemodes(FusionAssembly);
         PointItemManager.LoadItems(FusionAssembly);
         AchievementManager.LoadAchievements(FusionAssembly);
@@ -115,10 +104,10 @@ public class FusionMod : MelonMod
 
         EntityComponentManager.LoadComponents(FusionAssembly);
 
-        LobbyFilterManager.LoadBuiltInFilters();
+        OLDLobbyFilterManager.LoadBuiltInFilters();
 
-        NetworkEntityManager.OnInitializeManager();
-        NetworkPlayerManager.OnInitializeManager();
+        NetworkEntityManager.Initialize();
+        NetworkPlayerManager.Initialize();
 
         PopupManager.OnInitializeMelon();
 
@@ -126,29 +115,34 @@ public class FusionMod : MelonMod
         GamemodeConditionsChecker.OnInitializeMelon();
         GamemodeRoundManager.OnInitializeMelon();
 
-        // Hook into asset warehouse
-        var onReady = () =>
-        {
-            CosmeticLoader.OnAssetWarehouseReady();
-        };
-        AssetWarehouse.OnReady(onReady);
-
         // Create prefs
-        FusionPreferences.OnInitializePreferences();
+        FusionPreferences.Initialize();
 
-        FusionPermissions.OnInitializeMelon();
+        PlayerPermissions.Initialize();
+        PlayerHistoryManager.Initialize();
 
         LobbyInfoManager.OnInitialize();
 
         MenuCreator.OnInitializeMelon();
 
+        // Initialize mod download logic
+        ModDownloadManager.Initialize();
+
         // Initialize level loading
         FusionSceneManager.Internal_OnInitializeMelon();
         MultiplayerHooking.OnLoadingBegin += OnLoadingBegin;
-        NetworkSceneManager.OnInitializeMelon();
+        NetworkSceneManager.Initialize();
 
         // Initialize the networking manager
-        NetworkLayerManager.OnInitializeMelon();
+        NetworkLayerManager.Initialize();
+
+        NetworkManager.Initialize();
+
+        NetworkNotifications.Initialize();
+
+        LobbyMetadataManager.Initialize();
+
+        VoiceManager.Initialize();
 
 #if DEBUG
         FusionUnityLogger.OnInitializeMelon();
@@ -159,13 +153,13 @@ public class FusionMod : MelonMod
     {
         ModuleManager.LoadModules(FusionAssembly);
 
-        SupportManager.LoadGameModule(FusionAssembly);
+        SupportManager.LoadModules(FusionAssembly);
     }
 
     public override void OnLateInitializeMelon()
     {
         PersistentAssetCreator.OnLateInitializeMelon();
-        PlayerAdditionsHelper.OnInitializeMelon();
+        MuteUIHelper.OnInitializeMelon();
 
 #if RELEASE
         // Check if the auto updater is installed
@@ -190,17 +184,8 @@ public class FusionMod : MelonMod
         // Log out of the current layer
         NetworkLayerManager.LogOut();
 
-        // Backup files
-        FusionFileLoader.OnDeinitializeMelon();
-
-        // Unhook assembly loads
-        PointItemManager.UnhookEvents();
-
         // Undo game changes
-        PlayerAdditionsHelper.OnDeinitializeMelon();
-
-        // Free APIs
-        SteamAPILoader.OnFreeSteamAPI();
+        MuteUIHelper.OnDeinitializeMelon();
     }
 
     public override void OnPreferencesLoaded()
@@ -217,7 +202,7 @@ public class FusionMod : MelonMod
 #endif
 
         // Cache info
-        NetworkEntityManager.OnCleanupIds();
+        NetworkEntityManager.CleanupIDs();
 
         RigData.OnCacheRigInfo();
         PersistentAssetCreator.OnMainSceneInitialized();
@@ -248,13 +233,16 @@ public class FusionMod : MelonMod
     private void OnLoadingBegin()
     {
         ModIOThumbnailDownloader.ClearCache();
+
+        PalletUseHistoryManager.ClearActivelyUsedPallets();
+        PalletUseHistoryManager.MarkCrateUsed(FusionSceneManager.Level);
     }
 
     public override void OnUpdate()
     {
         // Reset byte counts
-        NetworkInfo.BytesDown = 0;
-        NetworkInfo.BytesUp = 0;
+        NetworkManager.BytesDownloaded = 0;
+        NetworkManager.BytesUploaded = 0;
 
         // Process mod downloads
         ModIODownloader.UpdateQueue();
@@ -273,6 +261,8 @@ public class FusionMod : MelonMod
 
         NetworkTickManager.OnUpdate(unscaledDeltaTime);
 
+        LobbyMetadataManager.Tick(unscaledDeltaTime);
+
         // Update network players
         float deltaTime = TimeReferences.DeltaTime;
 
@@ -284,9 +274,9 @@ public class FusionMod : MelonMod
         FusionPlayer.OnUpdate();
 
         // Update and push all network messages
-        VoiceHelper.OnVoiceChatUpdate();
+        VoiceManager.Tick();
 
-        InternalLayerHelpers.OnUpdateLayer();
+        NetworkLayerManager.Tick();
 
         NetworkConnectionManager.OnUpdate(deltaTime);
 
@@ -298,6 +288,8 @@ public class FusionMod : MelonMod
 
         // Update delayed events at the very end of the frame
         DelayUtilities.OnProcessDelays();
+
+        ThreadHelper.Tick();
     }
 
     public override void OnFixedUpdate()
@@ -306,13 +298,15 @@ public class FusionMod : MelonMod
 
         LocalPlayer.OnFixedUpdate();
 
-        PDController.OnFixedUpdate();
-
         var deltaTime = TimeReferences.FixedDeltaTime;
+
+        SPDController.OnFixedUpdate(deltaTime);
 
         NetworkPlayerManager.OnFixedUpdate(deltaTime);
 
         NetworkEntityManager.OnFixedUpdate(deltaTime);
+
+        ParallelManager.OnFixedUpdate(deltaTime);
 
         // Update hooks
         MultiplayerHooking.InvokeOnFixedUpdate();
@@ -328,8 +322,7 @@ public class FusionMod : MelonMod
         NetworkPlayerManager.OnLateUpdate(deltaTime);
         NetworkEntityManager.OnLateUpdate(deltaTime);
 
-        // Flush any left over network messages
-        InternalLayerHelpers.OnLateUpdateLayer();
+        NetworkLayerManager.LateTick();
 
         // Late update hooks
         MultiplayerHooking.InvokeOnLateUpdate();

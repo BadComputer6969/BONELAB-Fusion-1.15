@@ -1,80 +1,149 @@
 ﻿namespace LabFusion.Entities;
 
-public delegate void EntityIDEvent<TEntity>(ushort id, TEntity entity);
+/// <summary>
+/// A delegate that runs when changes occur to an EntityIDList.
+/// </summary>
+/// <typeparam name="TEntity"></typeparam>
+/// <param name="id"></param>
+/// <param name="entity"></param>
+public delegate void EntityIDDelegate<TEntity>(NetworkEntityID id, TEntity entity);
 
+/// <summary>
+/// A list of entities and their IDs.
+/// </summary>
+/// <typeparam name="TEntity"></typeparam>
 public class EntityIDList<TEntity>
 {
-    private readonly Dictionary<ushort, TEntity> _idsToEntities = new();
-    private readonly Dictionary<TEntity, ushort> _entitiesToIDs = new();
+    /// <summary>
+    /// The list of entity IDs by their entity.
+    /// </summary>
+    public Dictionary<NetworkEntityID, TEntity> IDByEntity { get; } = new();
 
-    private readonly HashSet<ushort> _reservedIDs = new();
+    /// <summary>
+    /// The list of entities by their ID.
+    /// </summary>
+    public Dictionary<TEntity, NetworkEntityID> EntityByID { get; } = new();
 
-    public Dictionary<ushort, TEntity> IDEntityLookup => _idsToEntities;
-    public Dictionary<TEntity, ushort> EntityIDLookup => _entitiesToIDs;
+    /// <summary>
+    /// The list of reserved entity IDs. These IDs cannot be allocated automatically and have to manually be used.
+    /// </summary>
+    public HashSet<NetworkEntityID> ReservedIDs { get; } = new();
 
-    public HashSet<ushort> ReservedIDs => _reservedIDs;
+    /// <summary>
+    /// An event that is invoked when an entity is added to the list.
+    /// </summary>
+    public event EntityIDDelegate<TEntity> EntityAdded;
 
-    public event EntityIDEvent<TEntity> OnEntityAdded, OnEntityRemoved;
+    /// <summary>
+    /// An event that is invoked when an entity is removed from the list.
+    /// </summary>
+    public event EntityIDDelegate<TEntity> EntityRemoved;
 
-    private ushort _lastID = 0;
+    /// <summary>
+    /// The last ID that was allocated for the list. New entities will allocate the next ID after. Reserved IDs cannot be allocated.
+    /// </summary>
+    public NetworkEntityID LastID { get; private set; } = NetworkEntityID.Empty;
 
-    public ushort LastID => _lastID;
-
-    public void ReserveID(ushort id)
+    /// <summary>
+    /// Reserves an entity ID so that it cannot be automatically allocated.
+    /// </summary>
+    /// <param name="id"></param>
+    public void Reserve(NetworkEntityID id)
     {
-        if (_reservedIDs.Contains(id))
+        if (ReservedIDs.Contains(id))
         {
             return;
         }
 
-        if (_lastID <= id)
+        if (LastID <= id)
         {
-            _lastID = id;
-            _lastID++;
+            LastID = id.GetNext();
         }
 
-        _reservedIDs.Add(id);
+        ReservedIDs.Add(id);
     }
 
-    public void Unreserve(ushort id)
+    /// <summary>
+    /// Unreserves an entity ID so that it is free to be allocated.
+    /// </summary>
+    /// <param name="id"></param>
+    public void Unreserve(NetworkEntityID id)
     {
-        _reservedIDs.Remove(id);
+        ReservedIDs.Remove(id);
     }
 
-    public bool IsReserved(ushort id)
+    /// <summary>
+    /// Returns true if an entity ID is reserved.
+    /// </summary>
+    /// <param name="id"></param>
+    /// <returns></returns>
+    public bool IsReserved(NetworkEntityID id)
     {
-        return _reservedIDs.Contains(id);
+        return ReservedIDs.Contains(id);
     }
 
-    private bool IsUsedID(ushort id)
+    /// <summary>
+    /// Returns true if an entity ID is currently taken, whether registered or reserved.
+    /// </summary>
+    /// <param name="id"></param>
+    /// <returns></returns>
+    public bool IsUsed(NetworkEntityID id)
     {
-        return IDEntityLookup.ContainsKey(id) || IsReserved(id);
+        return IDByEntity.ContainsKey(id) || IsReserved(id);
     }
 
-    public ushort AllocateNewID()
+    /// <summary>
+    /// Allocates a unique ID if available.
+    /// <para>If none are available, this will currently just return the maximum ID. This is not ideal as this would mean multiple entities trying to use the same ID, but the ID should never get this large regardless.</para>
+    /// </summary>
+    /// <returns></returns>
+    public NetworkEntityID AllocateUniqueID()
     {
-        _lastID++;
+        LastID = LastID.GetNext();
 
-        // Check if the id is already being used or reserved
-        if (IsUsedID(LastID))
+        // If the ID is used, keep looping until we get a new valid one, or we run out
+        while (IsUsed(LastID) && LastID.HasSpace())
         {
-            while (IsUsedID(LastID) && LastID < ushort.MaxValue)
-            {
-                _lastID++;
-            }
+            LastID = LastID.GetNext();
         }
 
         return LastID;
     }
 
-    public bool HasEntity(ushort id)
+
+    /// <summary>
+    /// Clears the last allocated ID.
+    /// </summary>
+    public void ClearID()
     {
-        return _idsToEntities.ContainsKey(id);
+        // Get highest unused id
+        LastID = NetworkEntityID.Empty;
+
+        while (IsUsed(LastID) && LastID.HasSpace())
+        {
+            LastID = LastID.GetNext();
+        }
     }
 
-    public TEntity GetEntity(ushort id)
+
+    /// <summary>
+    /// Returns true if an entity is registered at an ID.
+    /// </summary>
+    /// <param name="id"></param>
+    /// <returns></returns>
+    public bool HasEntity(NetworkEntityID id)
     {
-        if (_idsToEntities.TryGetValue(id, out var entity))
+        return IDByEntity.ContainsKey(id);
+    }
+
+    /// <summary>
+    /// Gets an entity from its ID, or returns null if none is found.
+    /// </summary>
+    /// <param name="id"></param>
+    /// <returns></returns>
+    public TEntity GetEntity(NetworkEntityID id)
+    {
+        if (IDByEntity.TryGetValue(id, out var entity))
         {
             return entity;
         }
@@ -82,67 +151,72 @@ public class EntityIDList<TEntity>
         return default;
     }
 
-    public void AddEntity(ushort id, TEntity entity)
+    /// <summary>
+    /// Adds an entity to the list at a given ID.
+    /// </summary>
+    /// <param name="id"></param>
+    /// <param name="entity"></param>
+    public void AddEntity(NetworkEntityID id, TEntity entity)
     {
-        _idsToEntities.Add(id, entity);
-        _entitiesToIDs.Add(entity, id);
+        IDByEntity.Add(id, entity);
+        EntityByID.Add(entity, id);
 
-        OnEntityAdded?.Invoke(id, entity);
+        EntityAdded?.Invoke(id, entity);
     }
 
-    public void RemoveEntity(ushort id)
+    /// <summary>
+    /// Removes an entity from the list at a given ID.
+    /// </summary>
+    /// <param name="id"></param>
+    public void RemoveEntity(NetworkEntityID id)
     {
-        if (!_idsToEntities.ContainsKey(id))
+        if (!IDByEntity.ContainsKey(id))
         {
             return;
         }
 
-        var entity = _idsToEntities[id];
+        var entity = IDByEntity[id];
 
         RemoveEntity(id, entity);
     }
 
+    /// <summary>
+    /// Removes an entity from the list.
+    /// </summary>
+    /// <param name="entity"></param>
     public void RemoveEntity(TEntity entity)
     {
-        if (!_entitiesToIDs.ContainsKey(entity))
+        if (!EntityByID.ContainsKey(entity))
         {
             return;
         }
 
-        var id = _entitiesToIDs[entity];
+        var id = EntityByID[entity];
 
         RemoveEntity(id, entity);
     }
 
-    private void RemoveEntity(ushort id, TEntity entity)
-    {
-        _idsToEntities.Remove(id);
-        _entitiesToIDs.Remove(entity);
-
-        OnEntityRemoved?.Invoke(id, entity);
-    }
-
-    public void ClearID()
-    {
-        // Get highest unused id
-        _lastID = 0;
-
-        while (IsUsedID(LastID) && LastID < ushort.MaxValue)
-        {
-            _lastID++;
-        }
-    }
-
+    /// <summary>
+    /// Clears all entities as well as the last allocated ID.
+    /// </summary>
     public void Clear()
     {
-        foreach (var entity in _idsToEntities)
+        foreach (var entity in IDByEntity)
         {
-            OnEntityRemoved?.Invoke(entity.Key, entity.Value);
+            EntityRemoved?.Invoke(entity.Key, entity.Value);
         }
 
-        _idsToEntities.Clear();
-        _entitiesToIDs.Clear();
+        IDByEntity.Clear();
+        EntityByID.Clear();
 
         ClearID();
+    }
+
+    private void RemoveEntity(NetworkEntityID id, TEntity entity)
+    {
+        IDByEntity.Remove(id);
+        EntityByID.Remove(entity);
+
+        EntityRemoved?.Invoke(id, entity);
     }
 }

@@ -7,10 +7,10 @@ public static class GamemodeConditionsChecker
 {
     internal static void OnInitializeMelon()
     {
-        GamemodeManager.OnGamemodeChanged += OnGamemodeChanged;
+        GamemodeManager.GamemodeChanged += OnGamemodeChanged;
 
-        MultiplayerHooking.OnPlayerJoined += OnPlayerCountChanged;
-        MultiplayerHooking.OnPlayerLeft += OnPlayerCountChanged;
+        PlayerIDManager.PlayerJoined += OnPlayerCountChanged;
+        PlayerIDManager.PlayerLeft += OnPlayerCountChanged;
 
         MultiplayerHooking.OnMainSceneInitialized += AutoCheckConditions;
     }
@@ -20,7 +20,7 @@ public static class GamemodeConditionsChecker
         AutoCheckConditions();
     }
 
-    private static void OnPlayerCountChanged(PlayerID player)
+    private static void OnPlayerCountChanged(PlayerID playerID)
     {
         AutoCheckConditions();
     }

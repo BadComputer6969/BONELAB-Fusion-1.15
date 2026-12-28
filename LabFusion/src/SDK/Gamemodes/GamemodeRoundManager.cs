@@ -70,9 +70,9 @@ public static class GamemodeRoundManager
     {
         LoadSettings();
 
-        GamemodeManager.OnGamemodeStopped += OnGamemodeStopped;
-        GamemodeManager.OnGamemodeChanged += OnGamemodeChanged;
-        GamemodeManager.OnGamemodeUnready += OnGamemodeUnready;
+        GamemodeManager.GamemodeStopped += OnGamemodeStopped;
+        GamemodeManager.GamemodeChanged += OnGamemodeChanged;
+        GamemodeManager.GamemodeUnready += OnGamemodeUnready;
     }
 
     private static void OnGamemodeUnready()
@@ -97,7 +97,7 @@ public static class GamemodeRoundManager
 
     private static void OnGamemodeStopped()
     {
-        if (!NetworkInfo.IsHost)
+        if (!ServerManager.IsServerRunning)
         {
             return;
         }
@@ -152,12 +152,12 @@ public static class GamemodeRoundManager
 
     public static void SaveSettings()
     {
-        DataSaver.WriteJsonToFile(FileName, Settings);
+        JsonSaver.WriteJsonToFileWithBackup(FileName, Settings);
     }
 
     public static void LoadSettings()
     {
-        var loadedSettings = DataSaver.ReadJsonFromFile<GamemodeRoundSettings>(FileName);
+        var loadedSettings = JsonSaver.ReadJsonFromFileWithBackup<GamemodeRoundSettings>(FileName);
 
         if (loadedSettings != null)
         {

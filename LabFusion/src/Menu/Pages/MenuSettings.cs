@@ -1,14 +1,13 @@
 ﻿using Il2CppSLZ.Marrow.SceneStreaming;
 
 using LabFusion.Data;
-using LabFusion.Downloading.ModIO;
+using LabFusion.Downloading;
 using LabFusion.Extensions;
 using LabFusion.Marrow;
 using LabFusion.Marrow.Proxies;
+using LabFusion.Marrow.Rig;
 using LabFusion.Preferences.Client;
-using LabFusion.Representation;
-using LabFusion.Safety;
-using LabFusion.UI.Popups;
+using LabFusion.Utilities;
 using LabFusion.Voice;
 
 using UnityEngine;
@@ -24,6 +23,14 @@ public static class MenuSettings
         var clientPage = rootPage.AddPage();
 
         PopulateClientSettings(clientPage);
+
+        var wearablesPage = rootPage.AddPage();
+
+        PopulateWearableSettings(wearablesPage);
+
+        var notificationsPage = rootPage.AddPage();
+
+        PopulateNotificationSettings(notificationsPage);
 
         var downloadingPage = rootPage.AddPage();
 
@@ -44,6 +51,8 @@ public static class MenuSettings
         var categoriesPage = categoriesRoot.AddPage("Default");
 
         categoriesPage.AddElement<FunctionElement>("Client").Link(clientPage).WithColor(Color.white);
+        categoriesPage.AddElement<FunctionElement>("Wearables").Link(wearablesPage).WithColor(Color.magenta);
+        categoriesPage.AddElement<FunctionElement>("Notifications").Link(notificationsPage).WithColor(Color.green);
         categoriesPage.AddElement<FunctionElement>("Downloading").Link(downloadingPage).WithColor(Color.cyan);
         categoriesPage.AddElement<FunctionElement>("Safety").Link(safetyPage).WithColor(Color.yellow);
 
@@ -169,6 +178,39 @@ public static class MenuSettings
         }
     }
 
+    private static void PopulateWearableSettings(PageElement page)
+    {
+        var wristWatchGroup = page.AddElement<GroupElement>("Wrist Watch");
+
+        wristWatchGroup.AddElement<BoolElement>("Show Wrist Watch in Gamemodes")
+            .AsPref(ClientSettings.Wearables.ShowWristWatchInGamemodes);
+    }
+
+    private static void PopulateNotificationSettings(PageElement page)
+    {
+        var serverGroup = page.AddElement<GroupElement>("Server");
+
+        serverGroup.AddElement<BoolElement>("Notify Server Started")
+            .AsPref(ClientSettings.Notifications.NotifyServerStarted);
+
+        serverGroup.AddElement<BoolElement>("Notify Server Joined")
+            .AsPref(ClientSettings.Notifications.NotifyServerJoined);
+
+        serverGroup.AddElement<BoolElement>("Notify Server Left")
+            .AsPref(ClientSettings.Notifications.NotifyServerLeft);
+
+        serverGroup.AddElement<BoolElement>("Notify Player Joined")
+            .AsPref(ClientSettings.Notifications.NotifyPlayerJoined);
+
+        serverGroup.AddElement<BoolElement>("Notify Player Left")
+            .AsPref(ClientSettings.Notifications.NotifyPlayerLeft);
+
+        var downloadingGroup = page.AddElement<GroupElement>("Downloading");
+
+        downloadingGroup.AddElement<BoolElement>("Notify Downloads")
+            .AsPref(ClientSettings.Notifications.NotifyDownloads);
+    }
+
     private static void PopulateDownloadingSettings(PageElement page)
     {
         var generalGroup = page.AddElement<GroupElement>("General");
@@ -182,11 +224,8 @@ public static class MenuSettings
         generalGroup.AddElement<BoolElement>("Download Levels")
             .AsPref(ClientSettings.Downloading.DownloadLevels);
 
-        generalGroup.AddElement<BoolElement>("Keep Downloaded Mods")
-            .AsPref(ClientSettings.Downloading.KeepDownloadedMods);
-
-        generalGroup.AddElement<BoolElement>("Notify Downloads")
-            .AsPref(ClientSettings.Downloading.NotifyDownloads);
+        generalGroup.AddElement<BoolElement>("Download Cosmetics")
+            .AsPref(ClientSettings.Downloading.DownloadCosmetics);
 
         generalGroup.AddElement<IntElement>("Max File Size (MB)")
             .AsPref(ClientSettings.Downloading.MaxFileSize)
@@ -197,6 +236,27 @@ public static class MenuSettings
             .AsPref(ClientSettings.Downloading.MaxLevelSize)
             .WithIncrement(100)
             .WithLimits(0, 10000);
+
+        if (!PlatformHelper.IsAndroid)
+        {
+            generalGroup.AddElement<StringElement>("Download Directory")
+                .AsPref(ClientSettings.Downloading.DownloadDirectory)
+                .EmptyFormat = $"Download Directory";
+        }
+
+        var cacheGroup = page.AddElement<GroupElement>("Cache");
+
+        if (!PlatformHelper.IsAndroid)
+        {
+            cacheGroup.AddElement<IntElement>("Max Cache Size (GB)")
+                .AsPref(ClientSettings.Downloading.MaxCacheSize)
+                .WithIncrement(1)
+                .WithLimits(30, 1000);
+        }
+
+        cacheGroup.AddElement<FunctionElement>("Clear Mod Cache")
+            .Do(ModCacheManager.ClearCache)
+            .WithColor(Color.red);
     }
 
     private static void PopulateSafetySettings(PageElement page)
@@ -205,6 +265,11 @@ public static class MenuSettings
 
         generalGroup.AddElement<BoolElement>("Filter Profanity")
             .AsPref(ClientSettings.Safety.FilterProfanity);
+
+        var videoGroup = page.AddElement<GroupElement>("Video");
+
+        videoGroup.AddElement<BoolElement>("Allow Untrusted URLs")
+            .AsPref(ClientSettings.Safety.AllowUntrustedURLs);
     }
 
 #if DEBUG
@@ -221,7 +286,7 @@ public static class MenuSettings
         generalGroup.AddElement<FunctionElement>("Spawn Player Rep")
             .Do(() =>
             {
-                PlayerRepUtilities.CreateNewRig((rig) =>
+                NetRigSpawner.SpawnNetRig((rig) =>
                 {
                     rig.transform.position = RigData.Refs.RigManager.physicsRig.feet.transform.position;
                 });
@@ -236,10 +301,10 @@ public static class MenuSettings
 
                 for (var i = 0; i < 10; i++)
                 {
-                    physRig.rbFeet.AddForce(Vector3Extensions.left * force, ForceMode.VelocityChange);
-                    physRig.rbKnee.AddForce(Vector3Extensions.right * force, ForceMode.VelocityChange);
-                    physRig.rightHand.rb.AddForce(Vector3Extensions.up * force, ForceMode.VelocityChange);
-                    physRig.leftHand.rb.AddForce(Vector3Extensions.down * force, ForceMode.VelocityChange);
+                    physRig.rbFeet.AddForce(Vector3Extensions.Left * force, ForceMode.VelocityChange);
+                    physRig.rbKnee.AddForce(Vector3Extensions.Right * force, ForceMode.VelocityChange);
+                    physRig.rightHand.rb.AddForce(Vector3Extensions.Up * force, ForceMode.VelocityChange);
+                    physRig.leftHand.rb.AddForce(Vector3Extensions.Down * force, ForceMode.VelocityChange);
                 }
             });
     }

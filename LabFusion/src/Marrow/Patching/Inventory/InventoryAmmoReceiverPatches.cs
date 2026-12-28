@@ -2,7 +2,7 @@
 
 using LabFusion.Network;
 using LabFusion.Player;
-using LabFusion.RPC;
+using LabFusion.Rpc;
 using LabFusion.Utilities;
 using LabFusion.Entities;
 using LabFusion.Marrow.Messages;
@@ -95,9 +95,9 @@ public static class InventoryAmmoReceiverPatches
         }
 
         // Send claim message
-        var data = new MagazineClaimData() { OwnerID = PlayerIDManager.LocalSmallID, EntityID = info.Entity.ID, Handedness = handedness };
+        var data = new MagazineClaimData() { OwnerID = PlayerIDManager.LocalSmallID.Value, EntityID = info.Entity.ID, Handedness = handedness };
 
-        MessageRelay.RelayModule<MagazineClaimMessage, MagazineClaimData>(data, CommonMessageRoutes.ReliableToOtherClients);
+        ClientManager.RelayModule<MagazineClaimMessage, MagazineClaimData>(data, CommonMessageRoutes.ReliableToOtherClients);
     }
 
     [HarmonyPrefix]
@@ -145,9 +145,9 @@ public static class InventoryAmmoReceiverPatches
             });
 
             // Play the ammo release sound effect
-            var data = new InventoryAmmoReceiverDropData() { EntityID = PlayerIDManager.LocalID };
+            var data = new InventoryAmmoReceiverDropData() { EntityID = new((ushort)PlayerIDManager.LocalID.SmallID) };
 
-            MessageRelay.RelayModule<InventoryAmmoReceiverDropMessage, InventoryAmmoReceiverDropData>(data, CommonMessageRoutes.ReliableToClients);
+            ClientManager.RelayModule<InventoryAmmoReceiverDropMessage, InventoryAmmoReceiverDropData>(data, CommonMessageRoutes.ReliableToClients);
         }
 
         return false;

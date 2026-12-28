@@ -5,7 +5,7 @@ namespace LabFusion.Network;
 
 public class DespawnRequestData : INetSerializable
 {
-    public const int Size = NetworkEntityReference.Size + sizeof(bool);
+    public static readonly int Size = NetworkEntityReference.Size + sizeof(bool);
 
     public NetworkEntityReference Entity;
 
@@ -34,11 +34,11 @@ public class DespawnRequestMessage : NativeMessageHandler
 
         var response = new DespawnResponseData()
         {
-            Despawner = new(received.Sender.Value),
+            Despawner = new(received.SenderSmallID.Value),
             Entity = data.Entity,
             DespawnEffect = data.DespawnEffect,
         };
 
-        MessageRelay.RelayNative(response, NativeMessageTag.DespawnResponse, CommonMessageRoutes.ReliableToClients);
+        ServerManager.SendToClientsNative(response, NativeMessageTag.DespawnResponse, NetworkChannel.Reliable);
     }
 }

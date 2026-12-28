@@ -9,7 +9,7 @@ using LabFusion.Marrow.Extenders;
 using LabFusion.Marrow;
 using LabFusion.Network;
 using LabFusion.Player;
-using LabFusion.RPC;
+using LabFusion.Rpc;
 using LabFusion.SDK.Achievements;
 using LabFusion.Utilities;
 using LabFusion.Scene;
@@ -101,11 +101,11 @@ public static class SpawnGunPatches
 
         var data = new SpawnGunSelectData()
         {
-            SpawnGunID = entity.ID,
+            SpawnGunReference = new(entity),
             Barcode = barcode,
         };
 
-        MessageRelay.RelayModule<SpawnGunSelectMessage, SpawnGunSelectData>(data, CommonMessageRoutes.ReliableToOtherClients);
+        ClientManager.RelayModule<SpawnGunSelectMessage, SpawnGunSelectData>(data, CommonMessageRoutes.ReliableToOtherClients);
     }
 
     [HarmonyPrefix]

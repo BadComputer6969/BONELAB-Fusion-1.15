@@ -1,8 +1,9 @@
 ﻿using LabFusion.Data;
-using LabFusion.Network.Serialization;
 using LabFusion.Preferences.Server;
 using LabFusion.SDK.Gamemodes;
 using LabFusion.Utilities;
+using LabFusion.Extensions;
+using LabFusion.Player;
 
 namespace LabFusion.Network;
 
@@ -29,14 +30,14 @@ public static class LobbyInfoManager
     {
         // Hook lobby updates
         MultiplayerHooking.OnMainSceneInitialized += PushLobbyUpdate;
-        MultiplayerHooking.OnPlayerJoined += (_) => { PushLobbyUpdate(); };
-        MultiplayerHooking.OnPlayerLeft += (_) => { PushLobbyUpdate(); };
-        MultiplayerHooking.OnStartedServer += PushLobbyUpdate;
-        MultiplayerHooking.OnDisconnected += PushLobbyUpdate;
+        PlayerIDManager.PlayerJoined += (_) => { PushLobbyUpdate(); };
+        PlayerIDManager.PlayerLeft += (_) => { PushLobbyUpdate(); };
+        ServerManager.ServerStarted += PushLobbyUpdate;
+        NetworkManager.ServerLost += PushLobbyUpdate;
 
         SavedServerSettings.OnSavedServerSettingsChanged += PushLobbyUpdate;
 
-        GamemodeManager.OnGamemodeChanged += (_) => { PushLobbyUpdate(); };
+        GamemodeManager.GamemodeChanged += (_) => { PushLobbyUpdate(); };
     }
 
     public static void PushLobbyUpdate()
@@ -49,14 +50,14 @@ public static class LobbyInfoManager
         }
 
         // If there is no server, empty the lobby info
-        if (!NetworkInfo.HasServer)
+        if (!NetworkManager.HasServer)
         {
             LobbyInfo = LobbyInfo.Empty;
             return;
         }
 
         // We are a client, so we shouldn't override the saved info
-        if (NetworkInfo.IsClient)
+        if (!ServerManager.IsServerRunning)
         {
             return;
         }
@@ -67,37 +68,30 @@ public static class LobbyInfoManager
 
         LobbyInfo = info;
 
-        // If a server is active, send the info
-        if (NetworkInfo.IsHost)
-        {
-            SendLobbyInfo();
-        }
+        SendLobbyInfo();
     }
 
     private static void SendLobbyInfo()
     {
-        if (!NetworkInfo.IsHost)
+        if (!ServerManager.IsServerRunning)
         {
             return;
         }
 
         var data = ServerSettingsData.Create();
 
-        MessageRelay.RelayNative(data, NativeMessageTag.ServerSettings, CommonMessageRoutes.ReliableToOtherClients);
+        ServerManager.SendToClientsExceptHostNative(data, NativeMessageTag.ServerSettings, NetworkChannel.Reliable);
     }
 
-    internal static void SendLobbyInfo(ulong platformID)
+    internal static void SendLobbyInfo(ClientPlatformID client)
     {
-        if (!NetworkInfo.IsHost)
+        if (!ServerManager.IsServerRunning)
         {
             return;
         }
 
-        using var writer = NetWriter.Create();
         var data = ServerSettingsData.Create();
-        writer.SerializeValue(ref data);
 
-        using var message = NetMessage.Create(NativeMessageTag.ServerSettings, writer, CommonMessageRoutes.None);
-        MessageSender.SendFromServer(platformID, NetworkChannel.Reliable, message);
+        ServerManager.SendToClientNative(data, NativeMessageTag.ServerSettings, NetworkChannel.Reliable, client);
     }
 }

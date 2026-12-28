@@ -3,7 +3,6 @@ using LabFusion.Extensions;
 using LabFusion.Marrow;
 using LabFusion.Network;
 using LabFusion.Player;
-using LabFusion.Representation;
 using LabFusion.Senders;
 using LabFusion.Scene;
 using LabFusion.UI.Popups;
@@ -64,14 +63,14 @@ public class Entangled : Gamemode
                 return;
 
             // Validate pelvis rigidbodies
-            if (selfPelvis == null && PlayerRepUtilities.TryGetReferences(player1, out var ref1) && ref1.IsValid)
+            if (selfPelvis == null && NetworkPlayerManager.TryGetPlayer(player1.SmallID, out var netPlayer1) && netPlayer1.NetworkRig.HasRig)
             {
-                selfPelvis = ref1.RigManager.physicsRig.torso._pelvisRb;
+                selfPelvis = netPlayer1.NetworkRig.RigRefs.RigManager.physicsRig.torso._pelvisRb;
             }
 
-            if (otherPelvis == null && PlayerRepUtilities.TryGetReferences(player2, out var ref2) && ref2.IsValid)
+            if (otherPelvis == null && NetworkPlayerManager.TryGetPlayer(player2.SmallID, out var netPlayer2) && netPlayer2.NetworkRig.HasRig)
             {
-                otherPelvis = ref2.RigManager.physicsRig.torso._pelvisRb;
+                otherPelvis = netPlayer2.NetworkRig.RigRefs.RigManager.physicsRig.torso._pelvisRb;
             }
 
             // If we have both pelvises, update them
@@ -111,8 +110,8 @@ public class Entangled : Gamemode
             joint.linearLimitSpring = new SoftJointLimitSpring() { spring = 7000f };
 
             joint.autoConfigureConnectedAnchor = false;
-            joint.anchor = Vector3Extensions.zero;
-            joint.connectedAnchor = Vector3Extensions.zero;
+            joint.anchor = Vector3Extensions.Zero;
+            joint.connectedAnchor = Vector3Extensions.Zero;
 
             joint.connectedBody = otherPelvis;
         }
@@ -223,7 +222,7 @@ public class Entangled : Gamemode
         Playlist.StartPlaylist();
 
         // Recursively assign players until there are no more pairs left
-        if (NetworkInfo.IsHost)
+        if (ServerManager.IsServerRunning)
         {
             var unassignedPlayers = GetUnassignedPlayers();
 
@@ -266,7 +265,7 @@ public class Entangled : Gamemode
         });
 
         // Remove all player partnerships
-        if (NetworkInfo.IsHost)
+        if (ServerManager.IsServerRunning)
         {
             foreach (var player in PlayerIDManager.PlayerIDs)
             {
@@ -312,9 +311,9 @@ public class Entangled : Gamemode
         Metadata.TrySetMetadata(GetPartnerKey(player2), player1.PlatformID.ToString());
 
         // Teleport the first player to the second
-        if (NetworkPlayerManager.TryGetPlayer(player2, out var rep) && rep.HasRig)
+        if (NetworkPlayerManager.TryGetPlayer(player2.SmallID, out var rep) && rep.NetworkRig.HasRig)
         {
-            PlayerSender.SendPlayerTeleport(player1, rep.RigRefs.RigManager.physicsRig._feetRb.position);
+            PlayerSender.SendPlayerTeleport(player1.SmallID, rep.NetworkRig.RigRefs.RigManager.physicsRig._feetRb.position);
         }
     }
 
@@ -335,9 +334,9 @@ public class Entangled : Gamemode
 
     protected PlayerID GetPartner(PlayerID id)
     {
-        if (Metadata.TryGetMetadata(GetPartnerKey(id), out var value) && ulong.TryParse(value, out var other))
+        if (Metadata.TryGetMetadata(GetPartnerKey(id), out var value))
         {
-            return PlayerIDManager.GetPlayerID(other);
+            return PlayerIDManager.GetPlayerID(new ClientPlatformID(value));
         }
 
         return null;
@@ -393,18 +392,18 @@ public class Entangled : Gamemode
             {
                 OnReceivePartner(null);
             }
-            else if (ulong.TryParse(value, out var partnerId))
+            else
             {
-                OnReceivePartner(PlayerIDManager.GetPlayerID(partnerId));
+                OnReceivePartner(PlayerIDManager.GetPlayerID(new ClientPlatformID(value)));
             }
         }
         else if (value != "-1" && key.StartsWith(PlayerPartnerKey))
         {
             var id = GetPlayerId(key);
 
-            if (id != null && ulong.TryParse(value, out var partnerId))
+            if (id != null)
             {
-                _tethers.Add(new EntangledTether(id, PlayerIDManager.GetPlayerID(partnerId)));
+                _tethers.Add(new EntangledTether(id, PlayerIDManager.GetPlayerID(new ClientPlatformID(value))));
             }
         }
     }

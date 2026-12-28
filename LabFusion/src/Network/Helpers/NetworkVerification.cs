@@ -45,7 +45,7 @@ public static class NetworkVerification
     /// </summary>
     /// <param name="platformID"></param>
     /// <returns></returns>
-    public static bool IsClientApproved(ulong platformID)
+    public static bool IsClientApproved(ClientPlatformID platformID)
     {
         var privacy = SavedServerSettings.Privacy.Value;
 
@@ -65,7 +65,7 @@ public static class NetworkVerification
     /// <param name="playerID"></param>
     /// <param name="senderID"></param>
     /// <returns></returns>
-    public static bool HasAuthorityOverPlayer(byte playerID, byte? senderID)
+    public static bool HasAuthorityOverPlayer(ClientSmallID playerID, ClientSmallID? senderID)
     {
         // Must have a sender to have authority
         if (!senderID.HasValue)

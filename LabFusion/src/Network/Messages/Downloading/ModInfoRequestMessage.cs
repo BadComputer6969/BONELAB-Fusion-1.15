@@ -1,7 +1,6 @@
 ﻿using Il2CppSLZ.Marrow.Warehouse;
 
 using LabFusion.Downloading.ModIO;
-using LabFusion.Extensions;
 using LabFusion.Marrow;
 using LabFusion.Network.Serialization;
 using LabFusion.Player;
@@ -48,7 +47,7 @@ public class ModInfoRequestMessage : NativeMessageHandler
         }
 
         // Get the crate from the barcode
-        var crate = CrateFilterer.GetCrate<Crate>(new(data.Barcode));
+        var crate = AssetWarehouseSearcher.GetCrate<Crate>(new(data.Barcode));
 
         if (crate == null)
         {
@@ -64,7 +63,7 @@ public class ModInfoRequestMessage : NativeMessageHandler
         }
 
         // Get the mod info
-        var manifest = CrateFilterer.GetManifest(pallet);
+        var manifest = AssetWarehouseSearcher.GetManifest(pallet);
 
         if (manifest == null)
         {
@@ -85,6 +84,6 @@ public class ModInfoRequestMessage : NativeMessageHandler
 
         var writtenData = ModInfoResponseData.Create(modFile, data.TrackerID);
 
-        MessageRelay.RelayNative(writtenData, NativeMessageTag.ModInfoResponse, new MessageRoute(received.Sender.Value, NetworkChannel.Reliable));
+        ClientManager.RelayNative(writtenData, NativeMessageTag.ModInfoResponse, new MessageRoute(received.SenderSmallID.Value, NetworkChannel.Reliable));
     }
 }

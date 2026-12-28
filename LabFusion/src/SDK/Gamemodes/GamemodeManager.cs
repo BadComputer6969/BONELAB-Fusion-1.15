@@ -3,6 +3,9 @@ using LabFusion.UI.Popups;
 using LabFusion.Scene;
 using LabFusion.SDK.Metadata;
 using LabFusion.Utilities;
+using LabFusion.Extensions;
+using LabFusion.SDK.Wearables;
+using LabFusion.Preferences.Client;
 
 namespace LabFusion.SDK.Gamemodes;
 
@@ -15,10 +18,7 @@ public static class GamemodeManager
     /// </summary>
     public static Gamemode ActiveGamemode
     {
-        get
-        {
-            return _activeGamemode;
-        }
+        get => _activeGamemode;
         private set
         {
             if (_activeGamemode != null)
@@ -37,7 +37,7 @@ public static class GamemodeManager
                 value.OnGamemodeSelected();
             }
 
-            OnGamemodeChanged.InvokeSafe(value, "executing hook OnGamemodeChanged");
+            GamemodeChanged.InvokeSafe(value, "executing GamemodeChanged event");
 
             SendGamemodeChangeNotification();
 
@@ -51,11 +51,11 @@ public static class GamemodeManager
 
     public static bool IsGamemodeReady => ActiveGamemode != null && ActiveGamemode.IsReady;
 
-    public static event Action<Gamemode> OnGamemodeChanged;
+    public static event Action<Gamemode> GamemodeChanged;
 
-    public static event Action OnGamemodeStarted, OnGamemodeStopped, OnGamemodeReady, OnGamemodeUnready;
+    public static event Action GamemodeStarted, GamemodeStopped, GamemodeReady, GamemodeUnready;
 
-    public static event Action<float> OnStartTimerChanged;
+    public static event Action<float> StartTimerChanged;
 
     private static float _startTimer = DefaultStartTime;
     public static float StartTimer
@@ -68,7 +68,7 @@ public static class GamemodeManager
         {
             _startTimer = value;
 
-            OnStartTimerChanged?.InvokeSafe(value, "executing OnStartTimerChanged hook");
+            StartTimerChanged?.InvokeSafe(value, "executing OnStartTimerChanged hook");
         }
     }
 
@@ -81,14 +81,14 @@ public static class GamemodeManager
 
     public static void OnInitializeMelon()
     {
-        Gamemode.OnStartedKeyChanged += OnStartedKeyChanged;
-        Gamemode.OnSelectedKeyChanged += OnSelectedKeyChanged;
-        Gamemode.OnReadyKeyChanged += OnReadyKeyChanged;
+        Gamemode.StartedKeyChanged += OnStartedKeyChanged;
+        Gamemode.SelectedKeyChanged += OnSelectedKeyChanged;
+        Gamemode.ReadyKeyChanged += OnReadyKeyChanged;
 
         MultiplayerHooking.OnMainSceneInitialized += OnMainSceneInitialized;
         MultiplayerHooking.OnTargetLevelLoaded += OnTargetLevelLoaded;
 
-        MultiplayerHooking.OnDisconnected += OnDisconnect;
+        NetworkManager.ServerLost += OnServerLost;
     }
 
     private static void OnTargetLevelLoaded()
@@ -102,13 +102,13 @@ public static class GamemodeManager
     private static void OnMainSceneInitialized()
     {
         // Stop the current gamemode
-        if (NetworkInfo.IsHost && IsGamemodeStarted && ActiveGamemode.AutoStopOnSceneLoad)
+        if (ServerManager.IsServerRunning && IsGamemodeStarted && ActiveGamemode.AutoStopOnSceneLoad)
         {
             StopGamemode();
         }
     }
 
-    private static void OnDisconnect()
+    private static void OnServerLost()
     {
         StopGamemode();
 
@@ -159,14 +159,26 @@ public static class GamemodeManager
     {
         if (started)
         {
-            gamemode.OnGamemodeStarted();
+            gamemode.Start();
 
             if (FusionSceneManager.HasTargetLoaded())
             {
                 gamemode.OnLevelReady();
             }
 
-            OnGamemodeStarted?.InvokeSafe("executing OnGamemodeStarted");
+            GamemodeStarted?.InvokeSafe("executing GamemodeStarted event");
+
+            bool showWristWatch = gamemode.ForceWearableOn || ClientSettings.Wearables.ShowWristWatchInGamemodes.Value;
+
+            if (showWristWatch)
+            {
+                WristWatchManager.QueueUI(gamemode);
+            }
+
+            if (gamemode.AutoBeepWearable)
+            {
+                WristWatchManager.BeepWatch();
+            }
 
 #if DEBUG
             FusionLogger.Log($"Gamemode {gamemode.Title} started!");
@@ -174,15 +186,17 @@ public static class GamemodeManager
         }
         else
         {
-            gamemode.OnGamemodeStopped();
+            gamemode.Stop();
 
-            OnGamemodeStopped?.InvokeSafe("executing OnGamemodeStopped");
+            GamemodeStopped?.InvokeSafe("executing GamemodeStopped event");
 
             // Restart the ready timer
             if (IsGamemodeReady)
             {
                 StartReadyTimer();
             }
+
+            WristWatchManager.DequeueUI(gamemode);
 
 #if DEBUG
             FusionLogger.Log($"Gamemode {gamemode.Title} stopped!");
@@ -208,13 +222,13 @@ public static class GamemodeManager
         {
             gamemode.OnGamemodeReady();
 
-            OnGamemodeReady?.InvokeSafe("executing OnGamemodeReady hook");
+            GamemodeReady?.InvokeSafe("executing GamemodeReady event");
         }
         else
         {
             gamemode.OnGamemodeUnready();
 
-            OnGamemodeUnready?.InvokeSafe("executing OnGamemodeUnready hook");
+            GamemodeUnready?.InvokeSafe("executing GamemodeUnready event");
         }
 
         if (IsGamemodeStarted)
@@ -289,7 +303,7 @@ public static class GamemodeManager
 
     private static float GetInitialStartTime()
     {
-        if (!NetworkInfo.HasServer)
+        if (!NetworkManager.HasServer)
         {
             return DefaultStartTime;
         }
@@ -303,7 +317,7 @@ public static class GamemodeManager
     /// <param name="gamemode">The Gamemode to select.</param>
     public static void SelectGamemode(Gamemode gamemode)
     {
-        if (!NetworkInfo.IsHost)
+        if (!ServerManager.IsServerRunning)
         {
             return;
         }
@@ -321,7 +335,7 @@ public static class GamemodeManager
     /// </summary>
     public static void DeselectGamemode()
     {
-        if (!NetworkInfo.IsHost)
+        if (!ServerManager.IsServerRunning)
         {
             return;
         }
@@ -349,7 +363,7 @@ public static class GamemodeManager
     /// </summary>
     public static void StartGamemode()
     {
-        if (!NetworkInfo.IsHost)
+        if (!ServerManager.IsServerRunning)
         {
             return;
         }
@@ -377,7 +391,7 @@ public static class GamemodeManager
     /// </summary>
     public static void StopGamemode()
     {
-        if (!NetworkInfo.IsHost)
+        if (!ServerManager.IsServerRunning)
         {
             return;
         }
@@ -395,7 +409,7 @@ public static class GamemodeManager
     /// </summary>
     public static void ValidateReadyConditions()
     {
-        if (!NetworkInfo.IsHost)
+        if (!ServerManager.IsServerRunning)
         {
             return;
         }
@@ -422,7 +436,7 @@ public static class GamemodeManager
     /// </summary>
     public static void ReadyGamemode()
     {
-        if (!NetworkInfo.IsHost)
+        if (!ServerManager.IsServerRunning)
         {
             return;
         }
@@ -440,7 +454,7 @@ public static class GamemodeManager
     /// </summary>
     public static void UnreadyGamemode()
     {
-        if (!NetworkInfo.IsHost)
+        if (!ServerManager.IsServerRunning)
         {
             return;
         }

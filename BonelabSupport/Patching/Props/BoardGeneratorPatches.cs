@@ -3,13 +3,14 @@
 using Il2CppSLZ.Bonelab;
 using Il2CppSLZ.Marrow.Interaction;
 
-using LabFusion.Entities;
 using LabFusion.Network;
 using LabFusion.Player;
-using LabFusion.RPC;
+using LabFusion.Rpc;
+using LabFusion.Marrow.Extenders;
+using LabFusion.Entities;
+
 using MarrowFusion.Bonelab.Messages;
 using MarrowFusion.Bonelab.Extenders;
-using LabFusion.Marrow.Extenders;
 
 using UnityEngine;
 
@@ -28,7 +29,7 @@ public static class BoardSpawnerAsyncPatches
     public static BoardPointData GetPointData(Vector3 point, MarrowBody body)
     {
         bool hasBody = false;
-        ushort entityId = 0;
+        NetworkEntityID entityId = NetworkEntityID.Empty;
         ushort bodyIndex = 0;
 
         if (body != null && MarrowBodyExtender.Cache.TryGet(body, out var entity))
@@ -53,7 +54,7 @@ public static class BoardSpawnerAsyncPatches
     [HarmonyPatch(nameof(BoardGenerator._BoardSpawnerAsync_d__29.MoveNext))]
     public static bool MoveNext(BoardGenerator._BoardSpawnerAsync_d__29 __instance)
     {
-        if (!NetworkInfo.HasServer)
+        if (!NetworkManager.HasServer)
         {
             return true;
         }
@@ -113,14 +114,14 @@ public static class BoardSpawnerAsyncPatches
                 // Send the generator message
                 var data = new BoardGeneratorData()
                 {
-                    OwnerID = PlayerIDManager.LocalSmallID,
+                    OwnerID = PlayerIDManager.LocalSmallID.Value,
                     BoardID = boardId,
                     BoardGeneratorID = boardGeneratorId,
                     FirstPoint = firstPoint,
                     EndPoint = endPoint,
                 };
 
-                MessageRelay.RelayModule<BoardGeneratorMessage, BoardGeneratorData>(data, CommonMessageRoutes.ReliableToClients);
+                ClientManager.RelayModule<BoardGeneratorMessage, BoardGeneratorData>(data, CommonMessageRoutes.ReliableToClients);
             }
         });
 

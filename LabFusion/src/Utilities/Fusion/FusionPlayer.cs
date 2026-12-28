@@ -14,7 +14,7 @@ namespace LabFusion.Utilities;
 
 public static class FusionPlayer
 {
-    public static byte? LastAttacker { get; internal set; }
+    public static ClientSmallID? LastAttacker { get; internal set; }
     public static readonly List<Transform> SpawnPoints = new();
 
     private static bool _brokeBounds = false;
@@ -63,9 +63,10 @@ public static class FusionPlayer
         Physics.autoSimulation = false;
         _brokeBounds = true;
 
-        if (NetworkInfo.HasServer && !NetworkInfo.IsHost)
+        if (NetworkManager.HasServer && !ServerManager.IsServerRunning)
         {
-            NetworkHelper.Disconnect("Left Bounds");
+            // NetworkHelper.Disconnect("Left Bounds");
+            NetworkManager.DisconnectClientAndServer();
         }
 
         SceneStreamer.Reload();

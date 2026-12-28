@@ -9,6 +9,8 @@ public abstract class EntityComponentExtender<TComponent> : IEntityComponentExte
 
     public NetworkEntity NetworkEntity => _networkEntity;
 
+    public bool IsRegistered { get; private set; } = false;
+
     public TComponent Component => _component;
 
     public bool TryRegister(NetworkEntity entity, GameObject parent)
@@ -31,7 +33,7 @@ public abstract class EntityComponentExtender<TComponent> : IEntityComponentExte
 
         entity.ConnectExtender(this);
 
-        entity.OnEntityUnregistered += Unregister;
+        entity.EntityUnregistered += Unregister;
 
         OnRegister(NetworkEntity, Component);
     }
@@ -51,7 +53,7 @@ public abstract class EntityComponentExtender<TComponent> : IEntityComponentExte
             return;
         }
 
-        entity.OnEntityUnregistered -= Unregister;
+        entity.EntityUnregistered -= Unregister;
 
         entity.DisconnectExtender(this);
 
@@ -68,4 +70,7 @@ public abstract class EntityComponentExtender<TComponent> : IEntityComponentExte
     protected abstract void OnUnregister(NetworkEntity entity, TComponent component);
 
     protected virtual TComponent GetComponent(GameObject go) => go.GetComponentInChildren<TComponent>(true);
+
+    void IEntityExtender.OnExtenderRegistered() { IsRegistered = true; }
+    void IEntityExtender.OnExtenderUnregistered() { IsRegistered = false; }
 }

@@ -7,7 +7,7 @@ using LabFusion.Utilities;
 
 using System.Reflection;
 
-namespace LabFusion.RPC;
+namespace LabFusion.Rpc;
 
 using Harmony = HarmonyLib.Harmony;
 
@@ -85,7 +85,7 @@ public static class RpcManager
             return true;
         }
 
-        if (!NetworkInfo.HasServer)
+        if (!NetworkManager.HasServer)
         {
             return false;
         }
@@ -101,7 +101,7 @@ public static class RpcManager
             Parameters = __args,
         };
 
-        MessageRelay.RelayNative(data, NativeMessageTag.RPCMethod, new MessageRoute(rpc.RelayType, rpc.Channel));
+        ClientManager.RelayNative(data, NativeMessageTag.RPCMethod, new MessageRoute(rpc.RelayType, rpc.Channel));
 
         return false;
     }

@@ -1,11 +1,11 @@
 ﻿using HarmonyLib;
 
 using LabFusion.Network;
-using MarrowFusion.Bonelab.Extenders;
 using LabFusion.MonoBehaviours;
 using LabFusion.Data;
 using LabFusion.Marrow;
-using LabFusion.Utilities;
+
+using MarrowFusion.Bonelab.Extenders;
 using MarrowFusion.Bonelab.Messages;
 
 using Il2CppSLZ.Interaction;
@@ -31,7 +31,7 @@ public static class KeyReceiverPatches
 #if DEBUG
         if (index > 0)
         {
-            FusionLogger.Log($"KeyReceiver {__instance.name} had a conflicting hash {hash} and has been added at index {index}.");
+            BonelabModule.Logger.Log($"KeyReceiver {__instance.name} had a conflicting hash {hash} and has been added at index {index}.");
         }
 #endif
 
@@ -51,7 +51,7 @@ public static class KeyReceiverPatches
             return;
         }
 
-        if (!NetworkInfo.HasServer)
+        if (!NetworkManager.HasServer)
         {
             return;
         }
@@ -83,6 +83,6 @@ public static class KeyReceiverPatches
             ReceiverData = ComponentPathData.CreateFromComponent<KeyReceiver, KeyReceiverExtender>(__instance, HashTable, KeyReceiverExtender.Cache),
         };
 
-        MessageRelay.RelayModule<KeySlotMessage, KeySlotData>(data, CommonMessageRoutes.ReliableToOtherClients);
+        ClientManager.RelayModule<KeySlotMessage, KeySlotData>(data, CommonMessageRoutes.ReliableToOtherClients);
     }
 }

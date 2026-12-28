@@ -10,13 +10,15 @@ public static class ModForklift
 {
     public struct PalletShipment
     {
-        public string palletPath;
-        public ModListing modListing;
-        public DownloadCallback callback;
+        public string Path;
+
+        public ModListing Listing;
+
+        public DownloadCallback Callback;
 
         public override readonly int GetHashCode()
         {
-            return palletPath.GetHashCode();
+            return Path.GetHashCode();
         }
     }
 
@@ -35,50 +37,6 @@ public static class ModForklift
         }
     }
 
-    private static void LoadPallet(PalletShipment shipment)
-    {
-        var palletPath = shipment.palletPath;
-
-#if DEBUG
-        FusionLogger.Log($"Loading pallet at path {palletPath}.");
-#endif
-
-        var warehouse = AssetWarehouse.Instance;
-        var palletTask = warehouse.LoadPalletFromFolderAsync(palletPath, true, null, shipment.modListing);
-
-        var onCompleted = () =>
-        {
-            // Get pallet from path
-            Pallet pallet = null;
-            var manifests = AssetWarehouse.Instance.GetPalletManifests();
-
-            foreach (var manifest in manifests)
-            {
-                if (manifest.PalletPath == palletPath)
-                {
-                    pallet = manifest.Pallet;
-                    break;
-                }
-            }
-
-            // Send download notification
-            if (pallet != null)
-            {
-                DownloadNotifications.SendDownloadNotification(pallet.Title);
-            }
-
-            // Invoke complete callback
-            var info = new DownloadCallbackInfo()
-            {
-                Pallet = pallet,
-                Result = ModResult.SUCCEEDED,
-            };
-
-            shipment.callback?.Invoke(info);
-        };
-        palletTask.GetAwaiter().OnCompleted(onCompleted);
-    }
-
     public static void SchedulePalletLoad(PalletShipment shipment)
     {
         if (_scheduledShipments.Contains(shipment))
@@ -87,5 +45,71 @@ public static class ModForklift
         }
 
         _scheduledShipments.Enqueue(shipment);
+    }
+
+    private static void LoadPallet(PalletShipment shipment)
+    {
+        var palletPath = shipment.Path;
+
+#if DEBUG
+        FusionLogger.Log($"Loading pallet at path {palletPath}.");
+#endif
+
+        var warehouse = AssetWarehouse.Instance;
+        var palletTask = warehouse.LoadPalletFromFolderAsync(palletPath, true, null, shipment.Listing);
+
+        var onCompleted = () =>
+        {
+            // Get pallet from path
+            Pallet foundPallet = null;
+            PalletManifest foundManifest = null;
+
+            var manifests = AssetWarehouse.Instance.GetPalletManifests();
+
+            foreach (var manifest in manifests)
+            {
+                if (manifest.PalletPath == palletPath)
+                {
+                    foundPallet = manifest.Pallet;
+                    foundManifest = manifest;
+                    break;
+                }
+            }
+
+            if (foundPallet != null)
+            {
+                UpdateModListing(foundPallet, foundManifest);
+
+                DownloadNotifications.SendDownloadNotification(foundPallet.Title);
+            }
+
+            // Invoke complete callback
+            var info = new DownloadCallbackInfo()
+            {
+                Pallet = foundPallet,
+                Result = ModResult.SUCCEEDED,
+            };
+
+            shipment.Callback?.Invoke(info);
+        };
+        palletTask.GetAwaiter().OnCompleted(onCompleted);
+    }
+
+    private static void UpdateModListing(Pallet pallet, PalletManifest palletManifest)
+    {
+        var modListing = palletManifest.ModListing;
+
+        if (modListing == null)
+        {
+            return;
+        }
+
+        modListing.Barcode = pallet.Barcode;
+        modListing.Title = pallet.Title;
+        modListing.Description = pallet.Description;
+        modListing.Author = pallet.Author;
+        modListing.Version = pallet.Version;
+
+        AssetWarehouse.Instance.UpdatePalletManifest(palletManifest);
     }
 }

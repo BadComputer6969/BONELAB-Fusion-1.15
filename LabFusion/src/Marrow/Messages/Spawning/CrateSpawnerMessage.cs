@@ -12,11 +12,11 @@ namespace LabFusion.Marrow.Messages;
 
 public class CrateSpawnerData : INetSerializable
 {
-    public const int Size = sizeof(ushort) + ComponentPathData.Size;
+    public static readonly int Size = sizeof(ushort) + ComponentPathData.Size;
 
     public int? GetSize() => Size;
 
-    public ushort SpawnedID;
+    public NetworkEntityID SpawnedID;
     public ComponentPathData PathData;
 
     public void Serialize(INetSerializer serializer)
@@ -38,7 +38,7 @@ public class CrateSpawnerMessage : ModuleMessageHandler
             return;
         }
 
-        var entity = NetworkEntityManager.IDManager.RegisteredEntities.GetEntity(data.SpawnedID);
+        var entity = NetworkEntityManager.GetEntity(data.SpawnedID);
 
         if (entity == null)
         {
@@ -54,13 +54,13 @@ public class CrateSpawnerMessage : ModuleMessageHandler
 
         crateSpawner.OnFinishNetworkSpawn(pooleeExtender.Component.gameObject);
 
-        entity.OnEntityDataCatchup += (entity, player) =>
+        entity.EntityDataCatchingUp += (entity, player) =>
         {
             SendCrateSpawnerMessage(crateSpawner, entity.ID, player);
         };
     }
 
-    public static void SendCrateSpawnerMessage(CrateSpawner crateSpawner, ushort entityID, PlayerID target = null)
+    public static void SendCrateSpawnerMessage(CrateSpawner crateSpawner, NetworkEntityID entityID, PlayerID target = null)
     {
         var data = new CrateSpawnerData()
         {
@@ -68,13 +68,8 @@ public class CrateSpawnerMessage : ModuleMessageHandler
             PathData = ComponentPathData.CreateFromComponent<CrateSpawner, CrateSpawnerExtender>(crateSpawner, CrateSpawnerPatches.HashTable, CrateSpawnerExtender.Cache),
         };
 
-        if (target != null)
-        {
-            MessageRelay.RelayModule<CrateSpawnerMessage, CrateSpawnerData>(data, new MessageRoute(target.SmallID, NetworkChannel.Reliable));
-        }
-        else
-        {
-            MessageRelay.RelayModule<CrateSpawnerMessage, CrateSpawnerData>(data, CommonMessageRoutes.ReliableToClients);
-        }
+        var route = target != null ? new MessageRoute(target.SmallID, NetworkChannel.Reliable) : CommonMessageRoutes.ReliableToClients;
+
+        ClientManager.RelayModule<CrateSpawnerMessage, CrateSpawnerData>(data, route);
     }
 }

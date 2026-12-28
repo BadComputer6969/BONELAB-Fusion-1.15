@@ -12,6 +12,8 @@ using LabFusion.SDK.Points;
 using LabFusion.SDK.Triggers;
 using LabFusion.Utilities;
 using LabFusion.UI.Popups;
+using LabFusion.UI.Elements;
+using LabFusion.UI.Resources;
 
 using MelonLoader;
 
@@ -45,38 +47,39 @@ public class HideAndSeek : Gamemode
         public const int TimeLimit = 10;
 
         public static readonly MonoDiscReference[] Tracks = FusionMonoDiscPlaylists.AmbientPlaylist;
+
+        public const string SeekerTeamName = "Seekers";
+
+        public const string HiderTeamName = "Hiders";
     }
 
     public int TimeLimit { get; set; } = Defaults.TimeLimit;
 
     public int SeekerCount { get; set; } = Defaults.SeekerCount;
 
-    private readonly MusicPlaylist _playlist = new();
-    public MusicPlaylist Playlist => _playlist;
+    public MusicPlaylist Playlist { get; } = new();
 
-    private readonly TeamManager _teamManager = new();
-    public TeamManager TeamManager => _teamManager;
+    public TeamManager TeamManager { get; } = new();
 
-    private readonly Team _seekerTeam = new("Seekers");
-    public Team SeekerTeam => _seekerTeam;
+    public TeamLogoManager TeamLogoManager { get; } = new();
 
-    private readonly Team _hiderTeam = new("Hiders");
-    public Team HiderTeam => _hiderTeam;
+    public Team SeekerTeam { get; } = new(Defaults.SeekerTeamName);
+
+    public Team HiderTeam { get; } = new(Defaults.HiderTeamName);
 
     public TriggerEvent TagEvent { get; set; }
     public TriggerEvent OneMinuteLeftEvent { get; set; }
     public TriggerEvent SeekerVictoryEvent { get; set; }
     public TriggerEvent HiderVictoryEvent { get; set; }
 
+    public LabelElement RoleLabel { get; private set; } = null;
+    public LabelElement ObjectiveLabel { get; private set; } = null;
+    public LabelElement HiderCountLabel { get; private set; } = null;
+
     private bool _hasBeenTagged = false;
     private bool _assignedDefaultTeam = false;
 
-    private readonly HashSet<ulong> _tagRewards = new();
-
-    private float _elapsedTime = 0f;
-
-    public float ElapsedSeconds => _elapsedTime;
-    public int ElapsedMinutes => Mathf.FloorToInt(ElapsedSeconds / 60f);
+    private readonly HashSet<ClientPlatformID> _tagRewards = new();
 
     public override bool DisableDevTools => true;
     public override bool DisableSpawnGun => true;
@@ -122,6 +125,24 @@ public class HideAndSeek : Gamemode
         return group;
     }
 
+    public override UIElement CreateWearableUI()
+    {
+        var root = base.CreateWearableUI();
+
+        var roleObjectiveRoot = CommonGamemodeUI.CreateRoleObjectiveUI(out var roleLabel, out var objectiveLabel);
+        root.Add(roleObjectiveRoot);
+
+        RoleLabel = roleLabel;
+        ObjectiveLabel = objectiveLabel;
+
+        HiderCountLabel = new LabelElement("0 Hiders Remaining");
+        roleObjectiveRoot.Add(HiderCountLabel);
+
+        UpdateLabels();
+
+        return root;
+    }
+
     public override void OnGamemodeRegistered()
     {
         FusionOverrides.OnValidateNametag += OnValidateNametag;
@@ -130,19 +151,22 @@ public class HideAndSeek : Gamemode
         TeamManager.AddTeam(SeekerTeam);
         TeamManager.AddTeam(HiderTeam);
 
-        TeamManager.OnAssignedToTeam += OnAssignedToTeam;
+        TeamManager.AssignedToTeam += OnAssignedToTeam;
+
+        TeamLogoManager.Register(TeamManager);
+        TeamLogoManager.ShowOpponentLogos = true;
 
         TagEvent = new TriggerEvent("TagPlayer", Relay, false);
-        TagEvent.OnTriggeredWithValue += OnTagTriggered;
+        TagEvent.TriggeredWithValue += OnTagTriggered;
 
         OneMinuteLeftEvent = new TriggerEvent("OneMinuteLeft", Relay, true);
-        OneMinuteLeftEvent.OnTriggered += OnOneMinuteLeft;
+        OneMinuteLeftEvent.Triggered += OnOneMinuteLeft;
 
         SeekerVictoryEvent = new TriggerEvent("SeekerVictory", Relay, true);
-        SeekerVictoryEvent.OnTriggered += OnSeekerVictory;
+        SeekerVictoryEvent.Triggered += OnSeekerVictory;
 
         HiderVictoryEvent = new TriggerEvent("HiderVictory", Relay, true);
-        HiderVictoryEvent.OnTriggered += OnHiderVictory;
+        HiderVictoryEvent.Triggered += OnHiderVictory;
     }
 
     public override void OnGamemodeUnregistered()
@@ -151,7 +175,9 @@ public class HideAndSeek : Gamemode
 
         TeamManager.Unregister();
 
-        TeamManager.OnAssignedToTeam -= OnAssignedToTeam;
+        TeamManager.AssignedToTeam -= OnAssignedToTeam;
+
+        TeamLogoManager.Unregister();
 
         TagEvent.UnregisterEvent();
         TagEvent = null;
@@ -166,6 +192,17 @@ public class HideAndSeek : Gamemode
         HiderVictoryEvent = null;
     }
 
+    public override void OnLevelReady()
+    {
+        ApplyTeamSettings();
+    }
+
+    private void ApplyTeamSettings()
+    {
+        // All seekers have an eye icon above their head
+        TeamLogoManager.SetLogo(SeekerTeam, UIResources.GetCommonIcon(CommonIcons.Eye));
+    }
+
     protected bool OnValidateNametag(PlayerID id)
     {
         if (!IsStarted)
@@ -178,20 +215,16 @@ public class HideAndSeek : Gamemode
 
     private void OnTagTriggered(string value)
     {
-        if (!ulong.TryParse(value, out var userId))
-        {
-            FusionLogger.Warn($"Player Tag was triggered, but the value {value} is not a userId!");
-            return;
-        }
+        var platformID = new ClientPlatformID(value);
 
-        var playerId = PlayerIDManager.GetPlayerID(userId);
+        var playerId = PlayerIDManager.GetPlayerID(platformID);
 
         if (playerId == null)
         {
             return;
         }
 
-        if (NetworkInfo.IsHost && HiderTeam.HasPlayer(playerId))
+        if (ServerManager.IsServerRunning && HiderTeam.HasPlayer(playerId))
         {
             // If this was the last player, end the game
             if (HiderTeam.PlayerCount <= 1)
@@ -294,8 +327,11 @@ public class HideAndSeek : Gamemode
 
         if (!player.IsMe)
         {
+            UpdateHiderCountLabel();
             return;
         }
+
+        UpdateLabels();
 
         if (_assignedDefaultTeam)
         {
@@ -333,7 +369,7 @@ public class HideAndSeek : Gamemode
 
     private static void TeleportToHost()
     {
-        if (NetworkInfo.IsHost)
+        if (ServerManager.IsServerRunning)
         {
             return;
         }
@@ -345,9 +381,9 @@ public class HideAndSeek : Gamemode
             return;
         }
 
-        if (player.HasRig)
+        if (player.NetworkRig.HasRig)
         {
-            var feetPosition = player.RigRefs.RigManager.physicsRig.feet.transform.position;
+            var feetPosition = player.NetworkRig.RigRefs.RigManager.physicsRig.feet.transform.position;
 
             LocalPlayer.TeleportToPosition(feetPosition, Vector3.forward);
         }
@@ -468,7 +504,9 @@ public class HideAndSeek : Gamemode
         LocalPlayer.OnGrab += OnLocalPlayerGrab;
         LocalControls.DisableSlowMo = true;
 
-        if (NetworkInfo.IsHost)
+        LocalHealth.MortalityOverride = false;
+
+        if (ServerManager.IsServerRunning)
         {
             AssignTeams();
         }
@@ -478,7 +516,6 @@ public class HideAndSeek : Gamemode
         // Update nametags
         FusionOverrides.ForceUpdateOverrides();
 
-        _elapsedTime = 0f;
         _lastCheckedMinutes = 0;
         _oneMinuteLeft = false;
     }
@@ -495,7 +532,9 @@ public class HideAndSeek : Gamemode
         LocalPlayer.OnGrab -= OnLocalPlayerGrab;
         LocalControls.DisableSlowMo = false;
 
-        if (NetworkInfo.IsHost)
+        LocalHealth.MortalityOverride = null;
+
+        if (ServerManager.IsServerRunning)
         {
             ClearTeams();
         }
@@ -503,9 +542,38 @@ public class HideAndSeek : Gamemode
         // Update nametags
         FusionOverrides.ForceUpdateOverrides();
 
-        _elapsedTime = 0f;
         _lastCheckedMinutes = 0;
         _oneMinuteLeft = false;
+    }
+
+    public static string GetTeamRole(Team team)
+    {
+        if (team == null)
+        {
+            return "No Role";
+        }
+
+        return team.TeamName switch
+        {
+            Defaults.SeekerTeamName => "Seeker",
+            Defaults.HiderTeamName => "Hider",
+            _ => team.TeamName,
+        };
+    }
+
+    public static string GetTeamObjective(Team team)
+    {
+        if (team == null)
+        {
+            return "No Objective";
+        }
+
+        return team.TeamName switch
+        {
+            Defaults.SeekerTeamName => "Find and Grab All Hiders",
+            Defaults.HiderTeamName => "Hide from the Seekers",
+            _ => "Unknown Objective",
+        };
     }
 
     private bool _oneMinuteLeft = false;
@@ -516,8 +584,6 @@ public class HideAndSeek : Gamemode
             return;
         }
 
-        _elapsedTime += TimeReferences.DeltaTime;
-
         Playlist.Update();
 
         if (TeamManager.GetLocalTeam() == HiderTeam)
@@ -526,7 +592,7 @@ public class HideAndSeek : Gamemode
         }
 
         // Check for one minute left
-        if (NetworkInfo.IsHost && !_oneMinuteLeft && (TimeLimit - ElapsedMinutes) == 1)
+        if (ServerManager.IsServerRunning && !_oneMinuteLeft && (TimeLimit - ElapsedMinutes) == 1)
         {
             OneMinuteLeftEvent.TryInvoke();
             _oneMinuteLeft = true;
@@ -579,7 +645,6 @@ public class HideAndSeek : Gamemode
         TeamManager.UnassignAllPlayers();
     }
 
-
     private void OnLocalPlayerGrab(Hand hand, Grip grip)
     {
         // If we aren't a seeker, ignore
@@ -608,5 +673,45 @@ public class HideAndSeek : Gamemode
 
             TagEvent.TryInvoke(longId.ToString());
         }
+    }
+
+    private void UpdateLabels()
+    {
+        UpdateRoleLabel();
+        UpdateObjectiveLabel();
+        UpdateHiderCountLabel();
+    }
+
+    private void UpdateRoleLabel()
+    {
+        if (RoleLabel == null)
+        {
+            return;
+        }
+
+        RoleLabel.Text = GetTeamRole(TeamManager.GetLocalTeam());
+    }
+
+    private void UpdateObjectiveLabel()
+    {
+        if (ObjectiveLabel == null)
+        {
+            return;
+        }
+
+        ObjectiveLabel.Text = GetTeamObjective(TeamManager.GetLocalTeam());
+    }
+
+    private void UpdateHiderCountLabel()
+    {
+        if (HiderCountLabel == null)
+        {
+            return;
+        }
+
+        var hiderCount = HiderTeam.PlayerCount;
+        string suffix = hiderCount == 1 ? string.Empty : "s";
+
+        HiderCountLabel.Text = $"{HiderTeam.PlayerCount} Hider{suffix} Remaining";
     }
 }

@@ -17,7 +17,17 @@ public static class CosmeticLoader
         FusionTags.Cosmetic,
     };
 
-    public static void OnAssetWarehouseReady()
+    public static void Initialize()
+    {
+        var onReady = () =>
+        {
+            OnAssetWarehouseReady();
+        };
+
+        AssetWarehouse.OnReady(onReady);
+    }
+
+    private static void OnAssetWarehouseReady()
     {
         // Load initial cosmetics
         LoadAllCosmetics();
@@ -36,14 +46,14 @@ public static class CosmeticLoader
             return;
         }
 
-        var cosmeticCrates = CrateFilterer.FilterByTags<SpawnableCrate>(pallet, RequiredTags);
+        var cosmeticCrates = AssetWarehouseSearcher.FilterByTags<SpawnableCrate>(pallet, RequiredTags);
 
         LoadAllCosmetics(cosmeticCrates);
     }
 
     public static void LoadAllCosmetics()
     {
-        var cosmeticCrates = CrateFilterer.FilterByTags<SpawnableCrate>(RequiredTags);
+        var cosmeticCrates = AssetWarehouseSearcher.FilterByTags<SpawnableCrate>(RequiredTags);
 
         LoadAllCosmetics(cosmeticCrates);
     }
@@ -78,6 +88,12 @@ public static class CosmeticLoader
 #endif
             return;
         }
+        
+        if (!cosmeticRoot.IsValid())
+        {
+            FusionLogger.Warn($"Cosmetic {crate.Title} has an invalid CosmeticRoot. This likely means it was packed on an older Fusion SDK.");
+            return;
+        }
 
 #if DEBUG
         FusionLogger.Log($"Loaded Cosmetic {crate.Title} from AssetWarehouse");
@@ -94,12 +110,19 @@ public static class CosmeticLoader
 
         var pallet = crate.Pallet.Title;
 
-        var point = (RigPoint)cosmeticRoot.cosmeticPoint.Get();
+        var anchor = cosmeticRoot.GetAnchor();
 
-        var price = cosmeticRoot.rawPrice.Get();
+        var price = cosmeticRoot.GetRawPrice();
 
-        var hiddenInView = cosmeticRoot.hiddenInView.Get();
-        var hiddenInShop = cosmeticRoot.hiddenInShop.Get();
+        var hiddenInView = cosmeticRoot.GetHiddenInView();
+        var hiddenInShop = cosmeticRoot.GetHiddenInShop();
+
+        var authorOverride = cosmeticRoot.GetAuthorOverride();
+
+        if (!string.IsNullOrWhiteSpace(authorOverride))
+        {
+            author = authorOverride;
+        }
 
         var variables = new CosmeticVariables()
         {
@@ -109,7 +132,7 @@ public static class CosmeticLoader
             Category = pallet,
             Tags = tags.ToArray(),
             Barcode = barcode.ID,
-            CosmeticPoint = point,
+            Anchor = anchor,
             Price = price,
             HiddenInView = hiddenInView,
             HiddenInShop = hiddenInShop,

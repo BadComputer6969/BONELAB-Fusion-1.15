@@ -19,7 +19,7 @@ MonoBehaviour:
   _unlockable: 0
   _redacted: 0
   _author: Lakatrazz
-  _version: 1.3.0
+  _version: 1.4.0
   _sdkVersion: 1.2.0
   _internal: 0
   _crates:
@@ -42,6 +42,8 @@ MonoBehaviour:
   - {fileID: 11400000, guid: d67a4b3824ac6394fae51419e2378b20, type: 2}
   - {fileID: 11400000, guid: e858b72b189697444a0786ecee7b3c49, type: 2}
   - {fileID: 11400000, guid: 769946c322989c948b2b413379363cfc, type: 2}
+  - {fileID: 11400000, guid: 7fc89870fd8901e47bf283964f7b4b91, type: 2}
+  - {fileID: 11400000, guid: 244fa6f5ac1203d4b893f7cd2faa17da, type: 2}
   _dataCards:
   - {fileID: 11400000, guid: 391bcea53f62c9d4983ac21ae088574b, type: 2}
   - {fileID: 11400000, guid: a5491b0dbbcbdb0488e0d00b312c3874, type: 2}
@@ -76,6 +78,9 @@ MonoBehaviour:
   - {fileID: 11400000, guid: 2f61a33c1f41b214a9c7eeecd6070903, type: 2}
   - {fileID: 11400000, guid: 24b0c7bf5ed46d64ba30d4c5c51b5fce, type: 2}
   - {fileID: 11400000, guid: ba7241481ff0f1446bc72cb0d6f22554, type: 2}
+  - {fileID: 11400000, guid: 8d58e54af2e2ce0439256d0bb5bd2fdd, type: 2}
+  - {fileID: 11400000, guid: a044e2747ecb48b408265a67475985d0, type: 2}
+  - {fileID: 11400000, guid: 0b60c382a77b33c478659bf2f8c47f54, type: 2}
   _tags: []
   _changeLogs: []
   _crateTitles:
@@ -98,6 +103,8 @@ MonoBehaviour:
   - Spawnable  Death Explosion
   - Spawnable  Laser Cursor
   - Spawnable  Entangled Line
+  - Spawnable  Wrist Watch
+  - Spawnable  Entity Ghost
   _datacardTitles:
   - MonoDisc  Phantasmagorical Appliances
   - MonoDisc  Appen Beyuge
@@ -132,4 +139,7 @@ MonoBehaviour:
   - MonoDisc  UI Confirm
   - MonoDisc  UI Turn Off
   - MonoDisc  UI Turn On
+  - MonoDisc  Jingle Positive Holographic 00
+  - MonoDisc  Jingle Negative Holographic 00
+  - MonoDisc  Jingle Positive Holographic 01
   _palletDependencies: []

@@ -13,14 +13,14 @@ public struct ReceivedMessage
     public MessageRoute Route { get; set; }
 
     /// <summary>
-    /// The small ID of the message sender. Only valid if the <see cref="MessageRoute.Type"/> is NOT <see cref="RelayType.None"/>.
+    /// The platform ID of the message sender. If no platform ID is set, then this message was sent directly from the server.
     /// </summary>
-    public byte? Sender { get; set; }
+    public ClientPlatformID? SenderPlatformID { get; set; }
 
     /// <summary>
-    /// The platform ID of the message sender. Only valid if the current <see cref="NetworkLayer"/> provides it.
+    /// The small ID of the message sender. Only valid if <see cref="SenderPlatformID"/> is set and the sender's connection has been authorized by the server.
     /// </summary>
-    public ulong? PlatformID { get; set; }
+    public ClientSmallID? SenderSmallID { get; set; }
 
     /// <summary>
     /// The bytes sent in this message.
@@ -31,6 +31,12 @@ public struct ReceivedMessage
     /// Whether or not this message is being handled on the server's end. Not always true for the host, as it could be handled on the host's client.
     /// </summary>
     public bool IsServerHandled { get; set; }
+
+    /// <summary>
+    /// Whether or not this message was sent directly from the server rather than being relayed by a client.
+    /// This is equivalent to checking if <see cref="SenderPlatformID"/> is null.
+    /// </summary>
+    public readonly bool IsServerSent => !SenderPlatformID.HasValue;
 
     /// <summary>
     /// Reads the serializable that was written into this message.
@@ -45,5 +51,22 @@ public struct ReceivedMessage
         reader.SerializeValue(ref data);
 
         return data;
+    }
+
+    /// <summary>
+    /// Returns a copy of the received message with a different byte buffer.
+    /// </summary>
+    /// <param name="buffer"></param>
+    /// <returns></returns>
+    public ReceivedMessage WithBuffer(byte[] buffer)
+    {
+        return new ReceivedMessage()
+        {
+            Route = Route,
+            SenderPlatformID = SenderPlatformID,
+            SenderSmallID = SenderSmallID,
+            Bytes = buffer,
+            IsServerHandled = IsServerHandled,
+        };
     }
 }

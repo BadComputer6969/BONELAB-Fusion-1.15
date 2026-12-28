@@ -47,8 +47,8 @@ public struct ConstrainerPointPair
 public static class ConstrainerPatches
 {
     public static bool IsReceivingConstraints { get; set; } = false;
-    public static ushort FirstId { get; set; }
-    public static ushort SecondId { get; set; }
+    public static NetworkEntityID FirstId { get; set; }
+    public static NetworkEntityID SecondId { get; set; }
 
     private static bool IsPlayer(MarrowBody body)
     {
@@ -150,9 +150,9 @@ public static class ConstrainerPatches
             ConstraintTrackerPatches.IgnorePatches = false;
 
             // Send create message
-            var data = ConstraintCreateData.Create(PlayerIDManager.LocalSmallID, entity.ID, new ConstrainerPointPair(__instance));
+            var data = ConstraintCreateData.Create(PlayerIDManager.LocalSmallID.Value, entity.ID, new ConstrainerPointPair(__instance));
 
-            MessageRelay.RelayModule<ConstraintCreateMessage, ConstraintCreateData>(data, CommonMessageRoutes.ReliableToServer);
+            ClientManager.RelayModule<ConstraintCreateMessage, ConstraintCreateData>(data, CommonMessageRoutes.ReliableToServer);
         }
         // If this is a received message, setup the constraints
         else
@@ -161,13 +161,13 @@ public static class ConstrainerPatches
 
             // Register first tracker
             var firstEntity = new NetworkEntity();
-            _ = new NetworkConstraint(firstEntity, firstTracker) { PointPair = pointPair, IsFirst = true, OtherId = SecondId, };
+            _ = new NetworkConstraint(firstEntity, firstTracker) { PointPair = pointPair, IsFirst = true, OtherID = SecondId, };
             
             NetworkEntityManager.IDManager.RegisterEntity(FirstId, firstEntity);
 
             // Register second tracker
             var secondEntity = new NetworkEntity();
-            _ = new NetworkConstraint(secondEntity, secondTracker) { PointPair = pointPair };
+            _ = new NetworkConstraint(secondEntity, secondTracker) { PointPair = pointPair, OtherID = FirstId, };
 
             NetworkEntityManager.IDManager.RegisterEntity(SecondId, secondEntity);
 
@@ -219,7 +219,7 @@ public static class ConstrainerPatches
                 Mode = nextMode,
             };
 
-            MessageRelay.RelayModule<ConstrainerModeMessage, ConstrainerModeData>(data, CommonMessageRoutes.ReliableToOtherClients);
+            ClientManager.RelayModule<ConstrainerModeMessage, ConstrainerModeData>(data, CommonMessageRoutes.ReliableToOtherClients);
         }
 
         return true;

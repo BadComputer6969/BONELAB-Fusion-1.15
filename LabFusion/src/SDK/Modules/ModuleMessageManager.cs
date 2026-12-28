@@ -1,10 +1,10 @@
-﻿using System.Buffers.Binary;
-using System.Reflection;
-
-using LabFusion.Extensions;
+﻿using LabFusion.Extensions;
 using LabFusion.Math;
 using LabFusion.Network;
+using LabFusion.Network.Serialization;
 using LabFusion.Utilities;
+using System.Buffers.Binary;
+using System.Reflection;
 
 namespace LabFusion.SDK.Modules;
 
@@ -67,7 +67,7 @@ public static class ModuleMessageManager
     private static ModuleMessageHandler CreateHandler(Type type, long tag)
     {
         var handler = (ModuleMessageHandler)Activator.CreateInstance(type);
-        handler._tag = tag;
+        handler.Tag = tag;
         handler.NetAttributes = type.GetCustomAttributes<Net.NetAttribute>().ToArray();
         return handler;
     }
@@ -99,12 +99,7 @@ public static class ModuleMessageManager
             {
                 var buffer = GetBuffer(bytes);
 
-                var payload = new ReceivedMessage()
-                {
-                    Route = received.Route,
-                    Bytes = buffer,
-                    IsServerHandled = received.IsServerHandled,
-                };
+                var payload = received.WithBuffer(buffer);
 
                 return handler.ProcessPreRelayMessage(payload);
             }
@@ -131,13 +126,7 @@ public static class ModuleMessageManager
             {
                 var buffer = GetBuffer(bytes);
 
-                var payload = new ReceivedMessage()
-                {
-                    Route = received.Route,
-                    Sender = received.Sender,
-                    Bytes = buffer,
-                    IsServerHandled = received.IsServerHandled,
-                };
+                var payload = received.WithBuffer(buffer);
 
                 handler.StartHandlingMessage(payload);
             }
@@ -148,7 +137,24 @@ public static class ModuleMessageManager
         }
     }
 
+    public static string GetDescriptor(byte[] bytes)
+    {
+        long tag = GetTag(bytes);
+
+        if (TagToHandlerLookup.TryGetValue(tag, out var handler))
+        {
+            return $"Module Type {handler.GetType().Name}";
+        }
+
+        return $"Module Tag {tag}";
+    }
+
     private static long GetTag(byte[] bytes)
+    {
+        return BinaryPrimitives.ReadInt64BigEndian(bytes);
+    }
+
+    private static long GetTag(ReadOnlySpan<byte> bytes)
     {
         return BinaryPrimitives.ReadInt64BigEndian(bytes);
     }

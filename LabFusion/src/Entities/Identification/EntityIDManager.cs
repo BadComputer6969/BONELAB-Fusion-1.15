@@ -1,28 +1,54 @@
 ﻿using LabFusion.Utilities;
+using LabFusion.Extensions;
 
 namespace LabFusion.Entities;
 
+/// <summary>
+/// Manages a list of entities, their IDs, and callbacks.
+/// </summary>
+/// <typeparam name="TEntity"></typeparam>
 public class EntityIDManager<TEntity> where TEntity : INetworkRegistrable
 {
-    private readonly EntityIDList<TEntity> _registeredEntities = new();
+    /// <summary>
+    /// The list of registered entities by their IDs.
+    /// </summary>
+    public EntityIDList<TEntity> RegisteredEntities { get; } = new();
 
-    private readonly EntityIDList<TEntity> _queuedEntities = new();
+    /// <summary>
+    /// An event that is invoked when an entity is registered.
+    /// </summary>
+    public event Action<TEntity> EntityRegistered;
 
-    public EntityIDList<TEntity> RegisteredEntities => _registeredEntities;
+    /// <summary>
+    /// An event that is invoked when an entity is unregistered.
+    /// </summary>
+    public event Action<TEntity> EntityUnregistered;
 
-    public EntityIDList<TEntity> QueuedEntities => _queuedEntities;
-
-    public event Action<TEntity> OnEntityRegistered, OnEntityUnregistered;
-
-    public void RegisterEntity(ushort id, TEntity entity)
+    /// <summary>
+    /// Registers an entity at a given ID.
+    /// </summary>
+    /// <param name="id"></param>
+    /// <param name="entity"></param>
+    public void RegisterEntity(NetworkEntityID id, TEntity entity)
     {
+        if (RegisteredEntities.HasEntity(id))
+        {
+            FusionLogger.Warn($"Tried registering an entity with ID {id}, but an entity was already registered. The original entity will be unregistered.");
+
+            UnregisterEntity(id);
+        }
+
         RegisteredEntities.AddEntity(id, entity);
         entity.Register(id);
 
-        OnEntityRegistered?.InvokeSafe(entity, "executing OnEntityRegistered hook");
+        EntityRegistered?.InvokeSafe(entity, "executing OnEntityRegistered hook");
     }
 
-    public void UnregisterEntity(ushort id)
+    /// <summary>
+    /// Unregisters the entity at a given ID.
+    /// </summary>
+    /// <param name="id"></param>
+    public void UnregisterEntity(NetworkEntityID id)
     {
         // Check if the entity is registered
         if (!RegisteredEntities.HasEntity(id))
@@ -35,52 +61,18 @@ public class EntityIDManager<TEntity> where TEntity : INetworkRegistrable
 
         entity.Unregister();
 
-        OnEntityUnregistered?.InvokeSafe(entity, "executing OnEntityUnregistered hook");
+        EntityUnregistered?.InvokeSafe(entity, "executing OnEntityUnregistered hook");
     }
 
+    /// <summary>
+    /// Unregisters an entity.
+    /// </summary>
+    /// <param name="entity"></param>
     public void UnregisterEntity(TEntity entity)
     {
-        // Unqueue the entity
-        if (entity.IsQueued)
-        {
-            QueuedEntities.RemoveEntity(entity);
-        }
-
-        // Unregister the entity
         if (entity.IsRegistered)
         {
             UnregisterEntity(entity.ID);
         }
-    }
-
-    public ushort QueueEntity(TEntity entity)
-    {
-        var id = QueuedEntities.AllocateNewID();
-
-        QueuedEntities.AddEntity(id, entity);
-        entity.Queue(id);
-
-        return id;
-    }
-
-    public (bool, TEntity) UnqueueEntity(ushort queuedId, ushort allocatedId)
-    {
-        if (!QueuedEntities.HasEntity(queuedId))
-        {
-            return (false, default);
-        }
-
-        var entity = QueuedEntities.GetEntity(queuedId);
-        QueuedEntities.RemoveEntity(entity);
-
-        if (entity.IsDestroyed)
-        {
-            FusionLogger.Warn($"Attempted to unqueue an Entity with allocated id {allocatedId}, but it was destroyed!");
-            return (false, default);
-        }
-
-        RegisterEntity(allocatedId, entity);
-
-        return (true, entity);
     }
 }

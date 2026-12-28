@@ -1,4 +1,5 @@
 ﻿using Il2CppSLZ.Bonelab;
+using Il2CppSLZ.Marrow;
 
 using MarrowFusion.Bonelab.Serialization;
 using MarrowFusion.Bonelab.Messages;
@@ -8,6 +9,9 @@ using LabFusion.Network;
 using LabFusion.Utilities;
 using LabFusion.Player;
 using LabFusion.Marrow;
+using LabFusion.Marrow.Rig;
+
+using UnityEngine;
 
 namespace MarrowFusion.Bonelab.Extenders;
 
@@ -17,8 +21,9 @@ public static class BonelabPlayerManager
     {
         NetworkPlayer.OnNetworkPlayerRegistered += OnNetworkPlayerRegistered;
         MultiplayerHooking.OnMainSceneInitialized += OnMainSceneInitialized;
-        MultiplayerHooking.OnPlayerJoined += OnPlayerJoined;
-        MultiplayerHooking.OnJoinedServer += OnJoinedServer;
+        PlayerIDManager.PlayerJoined += OnPlayerJoined;
+        ClientManager.ClientConnected += OnClientConnected;
+        RigStripper.OnStripRigManager += OnStripBonelabRigManager;
 
         MarrowGameReferences.CalibrationAvatarReference = BonelabAvatarReferences.PolyBlankReference;
         MarrowGameReferences.CalibrationAvatarHeight = MarrowConstants.StandardHeight;
@@ -28,8 +33,18 @@ public static class BonelabPlayerManager
     {
         NetworkPlayer.OnNetworkPlayerRegistered -= OnNetworkPlayerRegistered;
         MultiplayerHooking.OnMainSceneInitialized -= OnMainSceneInitialized;
-        MultiplayerHooking.OnPlayerJoined -= OnPlayerJoined;
-        MultiplayerHooking.OnJoinedServer -= OnJoinedServer;
+        PlayerIDManager.PlayerJoined -= OnPlayerJoined;
+        ClientManager.ClientConnected -= OnClientConnected;
+        RigStripper.OnStripRigManager -= OnStripBonelabRigManager;
+    }
+
+    private static void OnStripBonelabRigManager(RigManager rigManager)
+    {
+        // Remove UI inputs
+        var controllerRig = rigManager.ControllerRig;
+
+        GameObject.DestroyImmediate(controllerRig.leftController.GetComponent<UIControllerInput>());
+        GameObject.DestroyImmediate(controllerRig.rightController.GetComponent<UIControllerInput>());
     }
 
     private static void OnNetworkPlayerRegistered(NetworkPlayer player)
@@ -44,17 +59,17 @@ public static class BonelabPlayerManager
 
     private static void OnPlayerJoined(PlayerID playerID) => OnVitalsChanged();
 
-    private static void OnJoinedServer() => OnVitalsChanged();
+    private static void OnClientConnected() => OnVitalsChanged();
 
     private static void OnVitalsChanged()
     {
-        if (!NetworkInfo.HasServer)
+        if (!NetworkManager.HasServer)
         {
             return;
         }
 
         var bodyVitals = new SerializedBodyVitals(PlayerRefs.Instance.PlayerBodyVitals);
 
-        MessageRelay.RelayModule<BodyVitalsMessage, SerializedBodyVitals>(bodyVitals, CommonMessageRoutes.ReliableToOtherClients);
+        ClientManager.RelayModule<BodyVitalsMessage, SerializedBodyVitals>(bodyVitals, CommonMessageRoutes.ReliableToOtherClients);
     }
 }

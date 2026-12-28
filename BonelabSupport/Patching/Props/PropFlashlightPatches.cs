@@ -24,7 +24,7 @@ public static class PropFlashlightPatches
             return true;
         }
 
-        if (!NetworkInfo.HasServer)
+        if (!NetworkManager.HasServer)
         {
             return true;
         }
@@ -40,7 +40,7 @@ public static class PropFlashlightPatches
 
             var data = FlashlightToggleData.Create(new(entity), toggledLight);
 
-            MessageRelay.RelayModule<FlashlightToggleMessage, FlashlightToggleData>(data, CommonMessageRoutes.ReliableToClients);
+            ClientManager.RelayModule<FlashlightToggleMessage, FlashlightToggleData>(data, CommonMessageRoutes.ReliableToClients);
         }
 
         return false;

@@ -5,38 +5,77 @@ using LabFusion.SDK.Metadata;
 using LabFusion.SDK.Triggers;
 using LabFusion.Menu.Data;
 using LabFusion.Player;
+using LabFusion.SDK.Wearables;
+using LabFusion.UI.Elements;
+using LabFusion.UI.Resources;
+using LabFusion.UI.Styles;
 
 using UnityEngine;
+
+using Il2CppTMPro;
 
 namespace LabFusion.SDK.Gamemodes;
 
 /// <summary>
 /// The base class for a multiplayer Gamemode.
 /// </summary>
-public abstract class Gamemode
+public abstract class Gamemode : IWearableUIProvider
 {
-    public static event Action<Gamemode, bool> OnStartedKeyChanged, OnSelectedKeyChanged, OnReadyKeyChanged;
+    public static event Action<Gamemode, bool> StartedKeyChanged, SelectedKeyChanged, ReadyKeyChanged;
 
-    private bool _isStarted = false;
-    
     /// <summary>
     /// Returns if this Gamemode has been started and is running.
     /// </summary>
-    public bool IsStarted => _isStarted;
+    public bool IsStarted
+    {
+        get => _isStarted;
+        set
+        {
+            if (_isStarted == value)
+            {
+                return;
+            }
 
-    private bool _isSelected = false;
+            _isStarted = value;
+            StartedKeyChanged?.Invoke(this, value);
+        }
+    }
 
     /// <summary>
     /// Returns if this is the currently selected Gamemode for this server.
     /// </summary>
-    public bool IsSelected => _isSelected;
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set
+        {
+            if (_isSelected == value)
+            {
+                return;
+            }
 
-    private bool _isReady = false;
+            _isSelected = value;
+            SelectedKeyChanged?.Invoke(this, value);
+        }
+    }
 
     /// <summary>
     /// Returns if this Gamemode has enough players and is ready to be started.
     /// </summary>
-    public bool IsReady => _isReady;
+    public bool IsReady
+    {
+        get => _isReady;
+        set
+        {
+            if (_isReady == value)
+            {
+                return;
+            }
+
+            _isReady = value;
+            ReadyKeyChanged?.Invoke(this, value);
+        }
+    }
 
     /// <summary>
     /// The title of the Gamemode.
@@ -71,6 +110,21 @@ public abstract class Gamemode
     /// </summary>
     public virtual bool ManualReady => false;
 
+    /// <summary>
+    /// Whether or not the wearable UI watch should be forced on for this gamemode.
+    /// <para>This should be set to true if the information displayed on it is necessary for the gamemode, such as delivering player roles or objectives.</para>
+    /// <para>Defaults to false.</para>
+    /// </summary>
+    public virtual bool ForceWearableOn { get; } = false;
+
+    /// <summary>
+    /// Whether or not the wearable UI watch should automatically beep when equipped for the gamemode.
+    /// <para>This should be set to true if the player must be notified that their watch contains new information.</para>
+    /// <para>Otherwise, you can manually beep the watch by calling <see cref="WristWatchManager.BeepWatch"/>.</para>
+    /// <para>Defaults to false.</para>
+    /// </summary>
+    public virtual bool AutoBeepWearable { get; } = false;
+
     // Gamemode settings
     public virtual bool AutoStopOnSceneLoad { get; } = true;
     public virtual bool AutoHolsterOnDeath { get; } = true;
@@ -80,18 +134,27 @@ public abstract class Gamemode
     public virtual bool DisableSpawnGun { get; } = false;
     public virtual bool DisableManualUnragdoll { get; } = false;
 
+    public NetworkMetadata Metadata { get; } = new();
 
-    private readonly NetworkMetadata _metadata = new();
-    public NetworkMetadata Metadata => _metadata;
+    public TriggerRelay Relay { get; } = new();
 
-    private readonly TriggerRelay _relay = new();
-    public TriggerRelay Relay => _relay;
+    public float ElapsedSeconds { get; private set; } = 0f;
 
-    internal void GamemodeRegistered()
+    public int ElapsedMinutes => (int)MathF.Floor(ElapsedSeconds / 60f);
+
+    public MetadataFloat ElapsedVariable { get; private set; } = null;
+
+    public LabelElement ElapsedLabel { get; private set; } = null;
+
+    private bool _isStarted = false;
+    private bool _isSelected = false;
+    private bool _isReady = false;
+
+    internal void Register()
     {
         MultiplayerHooking.OnMainSceneInitialized += OnMainSceneInitialized;
-        MultiplayerHooking.OnPlayerJoined += OnPlayerJoinedCallback;
-        MultiplayerHooking.OnPlayerLeft += OnPlayerLeftCallback;
+        PlayerIDManager.PlayerJoined += OnPlayerJoinedCallback;
+        PlayerIDManager.PlayerLeft += OnPlayerLeftCallback;
 
         // Metadata
         Metadata.OnTrySetMetadata += OnTrySetMetadata;
@@ -101,6 +164,8 @@ public abstract class Gamemode
         Metadata.OnMetadataChanged += OnInternalMetadataChanged;
         Metadata.OnMetadataRemoved += OnMetadataRemoved;
 
+        ElapsedVariable = new MetadataFloat(GamemodeKeys.ElapsedKey, Metadata);
+
         // Triggers
         Relay.OnTryInvokeTrigger += OnTryInvokeTrigger;
         Relay.OnTryInvokeTriggerWithValue += OnTryInvokeTriggerWithValue;
@@ -108,7 +173,7 @@ public abstract class Gamemode
         OnGamemodeRegistered();
     }
 
-    internal void GamemodeUnregistered()
+    internal void Unregister()
     {
         MultiplayerHooking.OnMainSceneInitialized -= OnMainSceneInitialized;
 
@@ -127,6 +192,20 @@ public abstract class Gamemode
         OnGamemodeUnregistered();
     }
 
+    internal void Start()
+    {
+        ClearElapsed();
+
+        OnGamemodeStarted();
+    }
+
+    internal void Stop()
+    {
+        OnGamemodeStopped();
+
+        ClearElapsed();
+    }
+
     private bool OnTryInvokeTrigger(string name)
     {
         GamemodeSender.SendGamemodeTriggerResponse(Barcode, name, null);
@@ -142,7 +221,7 @@ public abstract class Gamemode
     private bool OnTrySetMetadata(string key, string value)
     {
         // We can only change metadata as the server!
-        if (!NetworkInfo.IsHost)
+        if (!ServerManager.IsServerRunning)
         {
             return false;
         }
@@ -154,7 +233,7 @@ public abstract class Gamemode
     private bool OnTryRemoveMetadata(string key)
     {
         // We can only remove metadata as the server!
-        if (!NetworkInfo.IsHost)
+        if (!ServerManager.IsServerRunning)
         {
             return false;
         }
@@ -203,6 +282,29 @@ public abstract class Gamemode
     /// </summary>
     public virtual void OnGamemodeUnregistered() { }
 
+    public virtual UIElement CreateWearableUI()
+    {
+        var root = new UIElement();
+
+        var headerGroup = new UIElement();
+        headerGroup.Style.AlignItems = Align.Center;
+
+        var titleLabel = new LabelElement(Title);
+        headerGroup.Add(titleLabel);
+
+        var horizontalLine = new UIElement();
+        horizontalLine.AddStyleClass(CommonStyleClasses.HorizontalLine);
+        headerGroup.Add(horizontalLine);
+
+        ElapsedLabel = new LabelElement("00:00.000");
+        ElapsedLabel.Style.TextAlignment = TextAlignmentOptions.Center;
+        headerGroup.Add(ElapsedLabel);
+
+        root.Add(headerGroup);
+
+        return root;
+    }
+
     public virtual void OnMainSceneInitialized() { }
 
     /// <summary>
@@ -214,33 +316,33 @@ public abstract class Gamemode
     /// <summary>
     /// Invoked if a new Player joins while the Gamemode is already started.
     /// </summary>
-    /// <param name="playerId"></param>
-    protected virtual void OnPlayerJoined(PlayerID playerId) { }
+    /// <param name="playerID"></param>
+    protected virtual void OnPlayerJoined(PlayerID playerID) { }
 
     /// <summary>
     /// Invoked if a Player leaves while the Gamemode is still active.
     /// </summary>
-    /// <param name="playerId"></param>
-    protected virtual void OnPlayerLeft(PlayerID playerId) { }
+    /// <param name="playerID"></param>
+    protected virtual void OnPlayerLeft(PlayerID playerID) { }
 
-    private void OnPlayerJoinedCallback(PlayerID playerId)
+    private void OnPlayerJoinedCallback(PlayerID playerID)
     {
         if (!IsStarted)
         {
             return;
         }
 
-        OnPlayerJoined(playerId);
+        OnPlayerJoined(playerID);
     }
 
-    private void OnPlayerLeftCallback(PlayerID playerId)
+    private void OnPlayerLeftCallback(PlayerID playerID)
     {
         if (!IsStarted)
         {
             return;
         }
 
-        OnPlayerLeft(playerId);
+        OnPlayerLeft(playerID);
     }
 
     public virtual GroupElementData CreateSettingsGroup()
@@ -270,6 +372,10 @@ public abstract class Gamemode
     public void Update()
     {
         OnUpdate();
+
+        float unscaledDeltaTime = TimeReferences.UnscaledDeltaTime;
+
+        TickElapsed(unscaledDeltaTime);
     }
     protected virtual void OnUpdate() { }
 
@@ -278,45 +384,6 @@ public abstract class Gamemode
         OnLateUpdate();
     }
     protected virtual void OnLateUpdate() { }
-
-    private void OnInternalMetadataChanged(string key, string value)
-    {
-        bool parsed = value == bool.TrueString;
-
-        switch (key)
-        {
-            case GamemodeKeys.StartedKey:
-                if (_isStarted == parsed)
-                {
-                    return;
-                }
-
-                _isStarted = parsed;
-
-                OnStartedKeyChanged?.Invoke(this, _isStarted);
-                break;
-            case GamemodeKeys.SelectedKey:
-                if (_isSelected == parsed)
-                {
-                    return;
-                }
-
-                _isSelected = parsed;
-
-                OnSelectedKeyChanged?.Invoke(this, _isSelected);
-                break;
-            case GamemodeKeys.ReadyKey:
-                if (_isReady == parsed)
-                {
-                    return;
-                }
-
-                _isReady = parsed;
-
-                OnReadyKeyChanged?.Invoke(this, _isReady);
-                break;
-        }
-    }
 
     protected virtual void OnMetadataChanged(string key, string value) { }
 
@@ -333,4 +400,59 @@ public abstract class Gamemode
     /// <param name="player">The player to check.</param>
     /// <returns>True if the player can be attacked, False otherwise.</returns>
     public virtual bool CanAttack(PlayerID player) => true;
+
+    private void OnInternalMetadataChanged(string key, string value)
+    {
+        switch (key)
+        {
+            case GamemodeKeys.StartedKey:
+                IsStarted = value == bool.TrueString;
+                break;
+            case GamemodeKeys.SelectedKey:
+                IsSelected = value == bool.TrueString;
+                break;
+            case GamemodeKeys.ReadyKey:
+                IsReady = value == bool.TrueString;
+                break;
+            case GamemodeKeys.ElapsedKey:
+                if (float.TryParse(value, out float elapsed))
+                {
+                    ElapsedSeconds = elapsed;
+                }
+                else
+                {
+                    ElapsedSeconds = 0f;
+                }
+
+                if (ElapsedLabel != null)
+                {
+                    string timerText = TimeSpan.FromSeconds(ElapsedSeconds).ToString(@"mm\:ss\.fff");
+                    ElapsedLabel.Text = $"<mspace=0.55em>{timerText}";
+                }
+                break;
+        }
+    }
+
+    private void TickElapsed(float unscaledDeltaTime)
+    {
+        if (!ServerManager.IsServerRunning || !IsStarted)
+        {
+            return;
+        }
+
+        float elapsedTime = ElapsedVariable.GetValue();
+        elapsedTime += unscaledDeltaTime;
+
+        ElapsedVariable.SetValue(elapsedTime);
+    }
+
+    private void ClearElapsed()
+    {
+        ElapsedSeconds = 0f;
+
+        if (ServerManager.IsServerRunning)
+        {
+            ElapsedVariable.SetValue(0f);
+        }
+    }
 }

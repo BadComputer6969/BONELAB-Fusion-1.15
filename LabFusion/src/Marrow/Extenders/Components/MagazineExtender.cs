@@ -21,7 +21,7 @@ public class MagazineExtender : EntityComponentExtender<Magazine>
 
         RegisterCleaner();
 
-        entity.OnEntityDataCatchup += OnEntityDataCatchup;
+        entity.EntityDataCatchingUp += OnEntityDataCatchup;
     }
 
     protected override void OnUnregister(NetworkEntity entity, Magazine component)
@@ -30,7 +30,7 @@ public class MagazineExtender : EntityComponentExtender<Magazine>
 
         UnregisterCleaner();
 
-        entity.OnEntityDataCatchup -= OnEntityDataCatchup;
+        entity.EntityDataCatchingUp -= OnEntityDataCatchup;
     }
 
     private void RegisterCleaner()
@@ -56,8 +56,8 @@ public class MagazineExtender : EntityComponentExtender<Magazine>
     private void OnEntityDataCatchup(NetworkEntity entity, PlayerID player)
     {
         // Send claim message
-        var data = new MagazineClaimData() { OwnerID = PlayerIDManager.LocalSmallID, EntityID = entity.ID, Handedness = Handedness.UNDEFINED };
+        var data = new MagazineClaimData() { OwnerID = PlayerIDManager.LocalSmallID.Value, EntityID = entity.ID, Handedness = Handedness.UNDEFINED };
 
-        MessageRelay.RelayModule<MagazineClaimMessage, MagazineClaimData>(data, new MessageRoute(player.SmallID, NetworkChannel.Reliable));
+        ClientManager.RelayModule<MagazineClaimMessage, MagazineClaimData>(data, new MessageRoute(player.SmallID, NetworkChannel.Reliable));
     }
 }

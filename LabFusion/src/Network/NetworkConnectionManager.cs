@@ -4,7 +4,7 @@ public static class NetworkConnectionManager
 {
     private class DisconnectTimeout
     {
-        public ulong PlatformID;
+        public ClientPlatformID PlatformID;
 
         public float TimeRemaining;
     }
@@ -16,9 +16,9 @@ public static class NetworkConnectionManager
     /// </summary>
     /// <param name="platformID"></param>
     /// <param name="duration"></param>
-    public static void TimeoutDisconnect(ulong platformID, float duration = 1f)
+    public static void TimeoutDisconnect(ClientPlatformID platformID, float duration = 1f)
     {
-        if (!NetworkInfo.IsHost)
+        if (!ServerManager.IsServerRunning)
         {
             return;
         }
@@ -34,16 +34,16 @@ public static class NetworkConnectionManager
     /// Forcefully closes the connection for a connected user.
     /// </summary>
     /// <param name="platformID"></param>
-    public static void DisconnectUser(ulong platformID)
+    public static void DisconnectUser(ClientPlatformID platformID)
     {
-        if (!NetworkInfo.IsHost)
+        if (!ServerManager.IsServerRunning)
         {
             return;
         }
 
-        var layer = NetworkInfo.Layer;
+        var layer = NetworkLayerManager.Layer;
 
-        layer.DisconnectUser(platformID);
+        layer.DisconnectClient(platformID);
     }
 
     internal static void OnUpdate(float deltaTime)

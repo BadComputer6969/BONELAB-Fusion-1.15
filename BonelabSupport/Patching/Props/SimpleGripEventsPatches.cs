@@ -124,7 +124,7 @@ public static class SimpleGripEventsPatches
 
     private static bool IsExternalPlayer(SimpleGripEvents __instance, Hand hand)
     {
-        if (!NetworkInfo.HasServer)
+        if (!NetworkManager.HasServer)
         {
             return false;
         }
@@ -143,7 +143,7 @@ public static class SimpleGripEventsPatches
         extender = null;
 
         // Make sure there is a server
-        if (!NetworkInfo.HasServer)
+        if (!NetworkManager.HasServer)
         {
             return false;
         }
@@ -171,7 +171,7 @@ public static class SimpleGripEventsPatches
         return true;
     }
 
-    private static void SendGripEvent(ushort entityId, byte gripEventIndex, SimpleGripEventType type)
+    private static void SendGripEvent(NetworkEntityID entityId, byte gripEventIndex, SimpleGripEventType type)
     {
         var data = new SimpleGripEventData()
         {
@@ -180,6 +180,6 @@ public static class SimpleGripEventsPatches
             Type = type,
         };
 
-        MessageRelay.RelayModule<SimpleGripEventMessage, SimpleGripEventData>(data, CommonMessageRoutes.ReliableToOtherClients);
+        ClientManager.RelayModule<SimpleGripEventMessage, SimpleGripEventData>(data, CommonMessageRoutes.ReliableToOtherClients);
     }
 }

@@ -1,16 +1,18 @@
 ﻿using Il2CppSLZ.Marrow;
 
-using LabFusion.Representation;
-
 using UnityEngine;
 
 namespace LabFusion.Entities;
 
 public class RigSkeleton
 {
+    public const int TrackerCount = 3;
+
     public Transform[] TrackedPoints = null;
 
     public Transform TrackedPlayspace = null;
+
+    public PhysicsRig PhysicsRig = null;
 
     public Rigidbody PhysicsPelvis = null;
 
@@ -23,19 +25,30 @@ public class RigSkeleton
 
     public RigSkeleton(RigManager rigManager)
     {
-        RigAbstractor.FillTransformArray(ref TrackedPoints, rigManager);
+        var openControllerRig = rigManager.ControllerRig.TryCast<OpenControllerRig>();
 
-        TrackedPlayspace = rigManager.GetSmoothTurnTransform();
+        GetTrackers(openControllerRig);
 
-        var physicsRig = rigManager.physicsRig;
+        TrackedPlayspace = openControllerRig.vrRoot;
 
-        PhysicsPelvis = physicsRig.m_pelvis.GetComponent<Rigidbody>();
+        PhysicsRig = rigManager.physicsRig;
 
-        PhysicsLeftHand = physicsRig.leftHand;
-        PhysicsRightHand = physicsRig.rightHand;
+        PhysicsPelvis = PhysicsRig.m_pelvis.GetComponent<Rigidbody>();
+
+        PhysicsLeftHand = PhysicsRig.leftHand;
+        PhysicsRightHand = PhysicsRig.rightHand;
 
         RemapRig = rigManager.remapHeptaRig;
 
         Health = rigManager.health;
-    } 
+    }
+
+    public void GetTrackers(OpenControllerRig openControllerRig)
+    {
+        TrackedPoints = new Transform[TrackerCount];
+
+        TrackedPoints[0] = openControllerRig.headset;
+        TrackedPoints[1] = openControllerRig.leftController.transform;
+        TrackedPoints[2] = openControllerRig.rightController.transform;
+    }
 }

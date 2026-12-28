@@ -8,7 +8,7 @@ using LabFusion.Utilities;
 
 using MelonLoader;
 
-namespace LabFusion.RPC;
+namespace LabFusion.Rpc;
 
 public static class NetworkModRequester
 {
@@ -21,7 +21,7 @@ public static class NetworkModRequester
 
     public struct ModRequestInfo
     {
-        public byte Target;
+        public ClientSmallID Target;
 
         public string Barcode;
 
@@ -30,7 +30,7 @@ public static class NetworkModRequester
 
     public struct ModInstallInfo
     {
-        public byte Target;
+        public ClientSmallID Target;
 
         public string Barcode;
 
@@ -112,22 +112,26 @@ public static class NetworkModRequester
 
             installInfo.BeginDownloadCallback?.Invoke(info);
 
-            bool temporary = !ClientSettings.Downloading.KeepDownloadedMods.Value;
-
             // If high priority, cancel other downloads
             if (installInfo.HighPriority)
             {
                 ModIODownloader.CancelQueue();
             }
 
-            ModIODownloader.EnqueueDownload(new ModTransaction()
+            var transaction = new ModTransaction()
             {
                 ModFile = info.ModFile,
-                Temporary = temporary,
+                Cache = true,
                 Callback = installInfo.FinishDownloadCallback,
                 MaxBytes = installInfo.MaxBytes,
-                Reporter = installInfo.Reporter,
-            });
+            };
+
+            if (installInfo.Reporter != null)
+            {
+                transaction.AddReporter(installInfo.Reporter);
+            }
+
+            ModIODownloader.EnqueueDownload(transaction);
         }
     }
 
@@ -147,6 +151,6 @@ public static class NetworkModRequester
             TrackerID = trackerId,
         };
 
-        MessageRelay.RelayNative(data, NativeMessageTag.ModInfoRequest, new MessageRoute(info.Target, NetworkChannel.Reliable));
+        ClientManager.RelayNative(data, NativeMessageTag.ModInfoRequest, new MessageRoute(info.Target, NetworkChannel.Reliable));
     }
 }

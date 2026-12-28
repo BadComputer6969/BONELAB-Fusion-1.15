@@ -5,7 +5,7 @@ using Il2CppSLZ.VRMK;
 using LabFusion.Data;
 using LabFusion.Network;
 using LabFusion.Preferences;
-using LabFusion.Utilities;
+using LabFusion.Extensions;
 
 namespace LabFusion.Player;
 
@@ -86,14 +86,14 @@ public static class LocalHealth
 
     internal static void OnInitializeMelon()
     {
-        LocalAvatar.OnAvatarChanged += OnAvatarChanged;
+        LocalAvatar.AvatarChanged += OnAvatarChanged;
         LobbyInfoManager.OnLobbyInfoChanged += OnLobbyInfoChanged;
         OnRespawn += OnRespawned;
     }
 
     private static void OnRespawned()
     {
-        if (!NetworkInfo.HasServer)
+        if (!NetworkManager.HasServer)
         {
             return;
         }
@@ -131,7 +131,7 @@ public static class LocalHealth
 
     private static void OnOverrideHealth()
     {
-        if (!NetworkInfo.HasServer)
+        if (!NetworkManager.HasServer)
         {
             return;
         }

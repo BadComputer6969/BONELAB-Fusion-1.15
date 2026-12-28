@@ -1,9 +1,12 @@
 ﻿namespace LabFusion.Network;
 
+/// <summary>
+/// The target that a message will be relayed to.
+/// </summary>
 public enum RelayType : byte
 {
     /// <summary>
-    /// Relays the message to the server, but without a proper "Sender" set. Only use this before a proper ID has been established.
+    /// No relay was used. The message was sent directly between the server and client.
     /// </summary>
     None,
 

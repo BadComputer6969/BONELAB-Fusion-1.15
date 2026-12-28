@@ -5,11 +5,10 @@ using Il2CppSLZ.Marrow.Warehouse;
 using LabFusion.Data;
 using LabFusion.Extensions;
 using LabFusion.Marrow;
+using LabFusion.Marrow.Extensions;
 using LabFusion.Math;
 using LabFusion.Network;
-using LabFusion.Representation;
-using LabFusion.Senders;
-using LabFusion.Utilities;
+using LabFusion.Permissions;
 
 using UnityEngine;
 
@@ -79,11 +78,14 @@ public static class LocalAvatar
 
     public static float AvatarMass { get; private set; } = 84f;
 
-    public static event PlayerAvatarDelegate? OnAvatarChanged;
+    /// <summary>
+    /// Invoked when the avatar of the Local Player changes.
+    /// </summary>
+    public static event PlayerAvatarDelegate? AvatarChanged;
 
     internal static void OnInitializeMelon()
     {
-        OnAvatarChanged += OnCheckAvatar;
+        AvatarChanged += OnCheckAvatar;
     }
 
     internal static void InvokeAvatarChanged(Avatar avatar, string barcode)
@@ -92,18 +94,14 @@ public static class LocalAvatar
         AvatarHeight = avatar.height;
         AvatarMass = avatar.massTotal;
 
-        OnAvatarChanged?.InvokeSafe(avatar, barcode, "executing LocalPlayer.OnAvatarChanged");
+        AvatarChanged?.InvokeSafe(avatar, barcode, "executing LocalPlayer.OnAvatarChanged");
+
+        // Update the use time of the avatar's crate
+        PalletUseHistoryManager.MarkCrateUsed(AssetWarehouseSearcher.GetCrate<AvatarCrate>(new(barcode)));
     }
 
     private static void OnCheckAvatar(Avatar avatar, string barcode)
     {
-        // Save the stats
-        RigData.RigAvatarStats = new SerializedAvatarStats(avatar);
-        RigData.RigAvatarId = barcode;
-
-        // Send avatar change
-        PlayerSender.SendPlayerAvatar(RigData.RigAvatarStats, barcode);
-
         var crateReference = new AvatarCrateReference(barcode);
 
         var crate = crateReference.Crate;
@@ -112,7 +110,7 @@ public static class LocalAvatar
         {
             // Apply metadata
             LocalPlayer.Metadata.AvatarTitle.SetValue(crate.Title);
-            LocalPlayer.Metadata.AvatarModID.SetValue(CrateFilterer.GetModID(crate.Pallet));
+            LocalPlayer.Metadata.AvatarModID.SetValue(AssetWarehouseSearcher.GetModID(crate.Pallet));
         }
 
         OnOverrideAvatar(avatar, barcode, crate);
@@ -132,7 +130,7 @@ public static class LocalAvatar
 
         var requirement = LobbyInfoManager.LobbyInfo.CustomAvatars;
 
-        if (!FusionPermissions.HasSufficientPermissions(level, requirement))
+        if (!PermissionManager.IsSufficient(level, requirement))
         {
             return false;
         }
@@ -168,7 +166,7 @@ public static class LocalAvatar
 
         float maxAvatarHeight = ManagedMathf.Clamp(LobbyInfoManager.LobbyInfo.MaxAvatarHeight, 2f, 30f);
 
-        if (NetworkInfo.HasServer && avatarHeight > maxAvatarHeight)
+        if (NetworkManager.HasServer && avatarHeight > maxAvatarHeight)
         {
             return maxAvatarHeight;
         }
@@ -199,9 +197,13 @@ public static class LocalAvatar
 
         _overridingHeight = true;
 
-        RigData.Refs.SwapAvatarCrate(barcode, null, (_, newAvatar) =>
+        RigData.Refs.RigManager.SwitchAvatarWithCallbacks(new RigManagerExtensions.AvatarSwitchInfo()
         {
-            newAvatar.transform.localScale = newScale;
+            Barcode = barcode,
+            BeforeSwapAvatarCallback = (_, newAvatar) =>
+            {
+                newAvatar.transform.localScale = newScale;
+            }
         });
     }
     

@@ -1,13 +1,24 @@
-﻿using LabFusion.UI.Popups;
+﻿using LabFusion.Player;
+using LabFusion.Preferences.Client;
+
+using LabFusion.UI.Popups;
 
 namespace LabFusion.Network;
 
+/// <summary>
+/// Common notifications for network related events.
+/// </summary>
 public static class NetworkNotifications
 {
     public const string NotificationTag = "Network";
 
     public static void SendStartedServerNotification()
     {
+        if (!ClientSettings.Notifications.NotifyServerStarted.Value)
+        {
+            return;
+        }
+
         Notifier.Cancel(NotificationTag);
 
         Notifier.Send(new Notification()
@@ -23,6 +34,11 @@ public static class NetworkNotifications
 
     public static void SendJoinedServerNotification()
     {
+        if (!ClientSettings.Notifications.NotifyServerJoined.Value)
+        {
+            return;
+        }
+
         Notifier.Cancel(NotificationTag);
 
         Notifier.Send(new Notification()
@@ -43,6 +59,11 @@ public static class NetworkNotifications
 
     public static void SendDisconnectedNotification(string reason)
     {
+        if (!ClientSettings.Notifications.NotifyServerLeft.Value)
+        {
+            return;
+        }
+
         Notifier.Cancel(NotificationTag);
 
         if (string.IsNullOrWhiteSpace(reason))
@@ -73,6 +94,11 @@ public static class NetworkNotifications
 
     public static void SendPlayerJoinedNotification(string name)
     {
+        if (!ClientSettings.Notifications.NotifyPlayerJoined.Value)
+        {
+            return;
+        }
+
         Notifier.Cancel(NotificationTag);
 
         Notifier.Send(new Notification()
@@ -87,6 +113,11 @@ public static class NetworkNotifications
 
     public static void SendPlayerLeftNotification(string name)
     {
+        if (!ClientSettings.Notifications.NotifyPlayerLeft.Value)
+        {
+            return;
+        }
+
         Notifier.Cancel(NotificationTag);
 
         Notifier.Send(new Notification()
@@ -97,5 +128,62 @@ public static class NetworkNotifications
             SaveToMenu = false,
             ShowPopup = true,
         });
+    }
+
+    internal static void Initialize()
+    {
+        ServerManager.ServerStarted += OnServerStarted;
+
+        ClientManager.ClientConnected += OnClientConnected;
+        ClientManager.ClientDisconnected += OnClientDisconnected;
+
+        PlayerIDManager.PlayerJoined += OnPlayerJoined;
+        PlayerIDManager.PlayerLeft += OnPlayerLeft;
+    }
+
+    private static void OnServerStarted()
+    {
+        SendStartedServerNotification();
+    }
+
+    private static void OnClientConnected()
+    {
+        if (ServerManager.IsServerRunning)
+        {
+            return;
+        }
+
+        SendJoinedServerNotification();
+    }
+
+    private static void OnClientDisconnected(string reason)
+    {
+        SendDisconnectedNotification(reason);
+    }
+
+    private static void OnPlayerJoined(PlayerID playerID)
+    {
+        if (playerID.IsMe)
+        {
+            return;
+        }
+
+        if (playerID.TryGetDisplayName(out var username))
+        {
+            SendPlayerJoinedNotification(username);
+        }
+    }
+
+    private static void OnPlayerLeft(PlayerID playerID)
+    {
+        if (playerID.IsMe)
+        {
+            return;
+        }
+
+        if (playerID.TryGetDisplayName(out var username)) 
+        {
+            SendPlayerLeftNotification(username);
+        }
     }
 }

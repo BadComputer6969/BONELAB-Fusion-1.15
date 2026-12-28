@@ -18,16 +18,17 @@ MonoBehaviour:
   _description: Challenge board containing multiple objectives completable with pals
     in MythOS.
   _unlockable: 0
-  _redacted: 1
+  _redacted: 0
   _tags:
   - Fusion
+  - Singleplayer Only
   _boneTags:
     _tags: []
   _mainAsset:
     _assetGUID: 848410be2c3510e4c97a8cebcedb8865
     _editorAssetChanged: 0
   _previewMesh:
-    _assetGUID: 0f8d05635cd6e674d9ddbec183dbac42
+    _assetGUID: fe5a04685eb7e87439ae046e7d171664
     _editorAssetChanged: 1
   _customQuality: 0
   _previewMeshQuality: 0.5

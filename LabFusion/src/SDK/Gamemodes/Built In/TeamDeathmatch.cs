@@ -3,19 +3,22 @@
 using LabFusion.Extensions;
 using LabFusion.Marrow;
 using LabFusion.Marrow.Integration;
-using LabFusion.Network;
-using LabFusion.Player;
-using LabFusion.SDK.Achievements;
-using LabFusion.SDK.Points;
-using LabFusion.SDK.Triggers;
-using LabFusion.Senders;
-using LabFusion.Utilities;
-using LabFusion.Scene;
+using LabFusion.Marrow.Player;
 using LabFusion.Math;
 using LabFusion.Menu;
 using LabFusion.Menu.Data;
+using LabFusion.Network;
+using LabFusion.Player;
+using LabFusion.Scene;
+using LabFusion.SDK.Achievements;
 using LabFusion.SDK.Metadata;
+using LabFusion.SDK.Points;
+using LabFusion.SDK.Triggers;
+using LabFusion.UI.Elements;
 using LabFusion.UI.Popups;
+using LabFusion.UI.Resources;
+using LabFusion.UI.Styles;
+using LabFusion.Utilities;
 
 using UnityEngine;
 
@@ -52,7 +55,6 @@ public class TeamDeathmatch : Gamemode
 
     public MetadataFloat Vitality { get; set; }
 
-    private float _timeOfStart;
     private bool _oneMinuteLeft;
 
     private int _savedMinutes = _defaultMinutes;
@@ -78,26 +80,28 @@ public class TeamDeathmatch : Gamemode
         }
     }
 
-    private readonly TeamManager _teamManager = new();
-    public TeamManager TeamManager => _teamManager;
+    public TeamManager TeamManager { get; } = new();
 
-    private readonly Team _sabrelakeTeam = new(DefaultSabrelakeName);
-    public Team SabrelakeTeam => _sabrelakeTeam;
+    public Team SabrelakeTeam { get; } = new(DefaultSabrelakeName);
 
-    private readonly Team _lavaGangTeam = new(DefaultLavaGangName);
-    public Team LavaGangTeam => _lavaGangTeam;
+    public Team LavaGangTeam { get; } = new(DefaultLavaGangName);
 
     private TeamScoreKeeper _scoreKeeper = null;
     public TeamScoreKeeper ScoreKeeper => _scoreKeeper;
 
-    private readonly TeamMusicManager _teamMusicManager = new();
-    public TeamMusicManager TeamMusicManager => _teamMusicManager;
+    public TeamMusicManager TeamMusicManager { get; } = new();
 
-    private readonly MusicPlaylist _musicPlaylist = new();
-    public MusicPlaylist MusicPlaylist => _musicPlaylist;
+    public MusicPlaylist MusicPlaylist { get; } = new();
 
-    private readonly TeamLogoManager _teamLogoManager = new();
-    public TeamLogoManager TeamLogoManager => _teamLogoManager;
+    public TeamLogoManager TeamLogoManager { get; } = new();
+
+    public LabelElement YourTeamLabel { get; private set; } = null;
+    public LabelElement YourTeamCounterLabel { get; private set; } = null;
+
+    public LabelElement OpposingTeamLabel { get; private set; } = null;
+    public LabelElement OpposingTeamCounterLabel { get; private set; } = null;
+
+    public LabelElement RankingCounterLabel { get; private set; } = null;
 
     private string _avatarOverride = null;
 
@@ -156,6 +160,64 @@ public class TeamDeathmatch : Gamemode
         generalGroup.AddElement(vitalityData);
 
         return group;
+    }
+
+    public override UIElement CreateWearableUI()
+    {
+        var root = base.CreateWearableUI();
+
+        root.Add(CreateStatsRow());
+
+        root.Add(CommonGamemodeUI.CreateRankingUI(out var rankingCounterLabel));
+        RankingCounterLabel = rankingCounterLabel;
+
+        UpdateLabels();
+
+        return root;
+    }
+
+    private UIElement CreateStatsRow()
+    {
+        var statsRow = new UIElement();
+        statsRow.Style.Direction = Direction.Row;
+        statsRow.Style.JustifyContent = Justify.Center;
+        statsRow.Style.FontSize = Length.FromRatio(1.17f);
+
+        var yourTeamColumn = CreateTeamColumn(out var yourTeamLabel, out var yourTeamCounterLabel);
+        yourTeamLabel.Style.TextColor = new Color(0f, 0.8f, 1f);
+        statsRow.Add(yourTeamColumn);
+
+        var verticalSeparator = new UIElement();
+        verticalSeparator.AddStyleClass(CommonStyleClasses.VerticalLine);
+        verticalSeparator.Style.Margins = new BorderOffsets(5, 5, 0, 0);
+
+        statsRow.Add(verticalSeparator);
+
+        var opposingTeamColumn = CreateTeamColumn(out var opposingTeamLabel, out var opposingTeamCounterLabel);
+        opposingTeamLabel.Style.TextColor = new Color(1f, 0.2f, 0f);
+        statsRow.Add(opposingTeamColumn);
+
+        YourTeamLabel = yourTeamLabel;
+        YourTeamCounterLabel = yourTeamCounterLabel;
+
+        OpposingTeamLabel = opposingTeamLabel;
+        OpposingTeamCounterLabel = opposingTeamCounterLabel;
+
+        return statsRow;
+    }
+
+    private static UIElement CreateTeamColumn(out LabelElement teamLabel, out LabelElement counterLabel)
+    {
+        var teamColumn = new UIElement();
+        teamColumn.Style.AlignItems = Align.Center;
+
+        teamLabel = new LabelElement("Your Team");
+        teamColumn.Add(teamLabel);
+
+        counterLabel = new LabelElement("0");
+        teamColumn.Add(counterLabel);
+
+        return teamColumn;
     }
 
     private void ApplyTeamSettings()
@@ -231,13 +293,12 @@ public class TeamDeathmatch : Gamemode
 
         Instance = this;
 
-        MultiplayerHooking.OnPlayerJoined += OnPlayerJoin;
-        MultiplayerHooking.OnPlayerAction += OnPlayerAction;
+        PlayerInteractManager.PlayersInteracted += OnPlayersInteracted;
         FusionOverrides.OnValidateNametag += OnValidateNametag;
 
         // Register team manager
         TeamManager.Register(this);
-        TeamManager.OnAssignedToTeam += OnAssignedToTeam;
+        TeamManager.AssignedToTeam += OnAssignedToTeam;
 
         TeamManager.AddTeam(SabrelakeTeam);
         TeamManager.AddTeam(LavaGangTeam);
@@ -248,14 +309,14 @@ public class TeamDeathmatch : Gamemode
         _scoreKeeper = new(TeamManager);
         ScoreKeeper.Register(Metadata);
 
-        ScoreKeeper.OnScoreChanged += OnScoreChanged;
+        ScoreKeeper.ScoreChanged += OnScoreChanged;
 
         // Create triggers
         OneMinuteLeftTrigger = new TriggerEvent(nameof(OneMinuteLeftTrigger), Relay, true);
-        OneMinuteLeftTrigger.OnTriggered += OnOneMinuteLeft;
+        OneMinuteLeftTrigger.Triggered += OnOneMinuteLeft;
 
         NaturalEndTrigger = new TriggerEvent(nameof(NaturalEndTrigger), Relay, true);
-        NaturalEndTrigger.OnTriggered += OnNaturalEnd;
+        NaturalEndTrigger.Triggered += OnNaturalEnd;
 
         // Create metadata
         Vitality = new MetadataFloat(nameof(Vitality), Metadata);
@@ -274,18 +335,17 @@ public class TeamDeathmatch : Gamemode
 
         // Unregister team manager
         TeamManager.Unregister();
-        TeamManager.OnAssignedToTeam -= OnAssignedToTeam;
+        TeamManager.AssignedToTeam -= OnAssignedToTeam;
 
         TeamLogoManager.Unregister();
 
         // Unregister score keeper
         ScoreKeeper.Unregister();
-        ScoreKeeper.OnScoreChanged -= OnScoreChanged;
+        ScoreKeeper.ScoreChanged -= OnScoreChanged;
 
         _scoreKeeper = null;
 
-        MultiplayerHooking.OnPlayerJoined -= OnPlayerJoin;
-        MultiplayerHooking.OnPlayerAction -= OnPlayerAction;
+        PlayerInteractManager.PlayersInteracted -= OnPlayersInteracted;
         FusionOverrides.OnValidateNametag -= OnValidateNametag;
 
         Metadata.OnMetadataChanged -= OnMetadataChanged;
@@ -358,6 +418,8 @@ public class TeamDeathmatch : Gamemode
 
         // Invoke spawn point changes on level load
         FusionSceneManager.HookOnTargetLevelLoad(() => InitializeTeamSpawns(team));
+
+        UpdateLabels();
     }
 
     protected bool OnValidateNametag(PlayerID id)
@@ -448,63 +510,55 @@ public class TeamDeathmatch : Gamemode
         return reward;
     }
 
-    /// <summary>
-    /// Method for handling in-game player events, like when players kill other players.
-    /// </summary>
-    /// <param name="player"></param>
-    /// <param name="type"></param>
-    /// <param name="otherPlayer"></param>
-    protected void OnPlayerAction(PlayerID player, PlayerActionType type, PlayerID otherPlayer = null)
+    protected void OnPlayersInteracted(PlayerID playerID, PlayerID otherPlayerID, PlayerInteractType type)
     {
         if (!IsStarted)
         {
             return;
         }
 
-        if (type != PlayerActionType.DYING_BY_OTHER_PLAYER)
+        if (type != PlayerInteractType.KilledByOtherPlayer)
         {
             return;
         }
 
-        if (otherPlayer == null)
+        if (otherPlayerID == null)
         {
             return;
         }
 
-        if (otherPlayer == player)
+        if (otherPlayerID == playerID)
         {
             return;
         }
 
-        var killerTeam = TeamManager.GetPlayerTeam(otherPlayer);
-        var killedTeam = TeamManager.GetPlayerTeam(player);
+        var killerTeam = TeamManager.GetPlayerTeam(otherPlayerID);
+        var killedTeam = TeamManager.GetPlayerTeam(playerID);
 
         if (killerTeam != killedTeam)
         {
             // Increment score for that team
-            if (NetworkInfo.IsHost)
+            if (ServerManager.IsServerRunning)
             {
                 ScoreKeeper.AddScore(killerTeam);
             }
 
             // If we are the killer, increment our achievement
-            if (otherPlayer.IsMe)
+            if (otherPlayerID.IsMe)
             {
                 AchievementManager.IncrementAchievements<KillerAchievement>();
             }
         }
     }
 
-    /// <summary>
-    /// Automatically has the host assign a team to a newly joined player.
-    /// </summary>
-    /// <param name="id"></param>
-    protected void OnPlayerJoin(PlayerID id)
+    protected override void OnPlayerJoined(PlayerID playerID)
     {
-        if (NetworkInfo.IsHost && IsStarted)
+        if (!ServerManager.IsServerRunning)
         {
-            TeamManager.AssignToSmallestTeam(id);
+            return;
         }
+
+        TeamManager.AssignToSmallestTeam(playerID);
     }
 
     /// <summary>
@@ -516,13 +570,12 @@ public class TeamDeathmatch : Gamemode
 
         ApplyTeamSettings();
 
-        if (NetworkInfo.IsHost)
+        if (ServerManager.IsServerRunning)
         {
             ResetTeams();
             SetTeams();
         }
 
-        _timeOfStart = TimeReferences.TimeSinceStartup;
         _oneMinuteLeft = false;
 
         // Apply overrides
@@ -602,7 +655,6 @@ public class TeamDeathmatch : Gamemode
             ShowPopup = true,
         });
 
-        _timeOfStart = 0f;
         _oneMinuteLeft = false;
 
         // Reset mortality
@@ -617,15 +669,29 @@ public class TeamDeathmatch : Gamemode
         LocalControls.DisableSlowMo = false;
     }
 
-    public float GetTimeElapsed()
-    {
-        return TimeReferences.TimeSinceStartup - _timeOfStart;
-    }
-
     public float GetMinutesLeft()
     {
-        float elapsed = GetTimeElapsed();
-        return _totalMinutes - (elapsed / 60f);
+        return _totalMinutes - (ElapsedSeconds / 60f);
+    }
+
+    public Team GetHighestOpposingTeam()
+    {
+        var teams = TeamManager.Teams.OrderBy(team => ScoreKeeper.GetScore(team)).Reverse();
+        var localTeam = TeamManager.GetLocalTeam();
+
+        for (var i = 0; i < teams.Count(); i++)
+        {
+            var team = teams.ElementAt(i);
+
+            if (team == localTeam)
+            {
+                continue;
+            }
+
+            return team;
+        }
+
+        return null;
     }
 
     protected override void OnUpdate()
@@ -642,7 +708,7 @@ public class TeamDeathmatch : Gamemode
         MusicPlaylist.Update();
 
         // Make sure this is the host
-        if (!NetworkInfo.IsHost)
+        if (!ServerManager.IsServerRunning)
         {
             return;
         }
@@ -781,6 +847,8 @@ public class TeamDeathmatch : Gamemode
                 PopupLength = 0.7f,
             });
         }
+
+        UpdateLabels();
     }
 
     protected void SetTeams()
@@ -796,5 +864,58 @@ public class TeamDeathmatch : Gamemode
 
         // Reset all scores
         ScoreKeeper.ResetScores();
+    }
+
+    private void UpdateLabels()
+    {
+        UpdateYourTeamLabels();
+        UpdateOpposingTeamLabels();
+        UpdateRankingCounterLabel();
+    }
+
+    private void UpdateYourTeamLabels()
+    {
+        if (YourTeamLabel == null)
+        {
+            return;
+        }
+
+        var localTeam = TeamManager.GetLocalTeam();
+
+        string teamName = localTeam != null ? localTeam.DisplayName : "No Team";
+
+        YourTeamLabel.Text = teamName;
+        YourTeamCounterLabel.Text = ScoreKeeper.GetScore(localTeam).ToString();
+    }
+
+    private void UpdateOpposingTeamLabels()
+    {
+        if (OpposingTeamLabel == null)
+        {
+            return;
+        }
+
+        var highestOpposingTeam = GetHighestOpposingTeam();
+
+        string teamName = highestOpposingTeam != null ? highestOpposingTeam.DisplayName : "No Team";
+
+        OpposingTeamLabel.Text = teamName;
+        OpposingTeamCounterLabel.Text = ScoreKeeper.GetScore(highestOpposingTeam).ToString();
+    }
+
+    private void UpdateRankingCounterLabel()
+    {
+        if (RankingCounterLabel == null)
+        {
+            return;
+        }
+
+        var localTeam = TeamManager.GetLocalTeam();
+
+        var placedTeams = TeamManager.Teams.OrderBy(team => ScoreKeeper.GetScore(team)).Reverse().ToList();
+
+        var place = placedTeams.IndexOf(localTeam) + 1;
+
+        RankingCounterLabel.Text = place.ToOrdinal();
     }
 }

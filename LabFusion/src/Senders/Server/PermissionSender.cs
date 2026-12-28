@@ -4,7 +4,7 @@ namespace LabFusion.Senders;
 
 public static class PermissionSender
 {
-    public static void SendPermissionRequest(PermissionCommandType type, byte? otherPlayer = null)
+    public static void SendPermissionRequest(PermissionCommandType type, ClientSmallID? otherPlayer = null)
     {
         var data = new PermissionCommandRequestData()
         {
@@ -12,6 +12,6 @@ public static class PermissionSender
             OtherPlayer = otherPlayer,
         };
 
-        MessageRelay.RelayNative(data, NativeMessageTag.PermissionCommandRequest, CommonMessageRoutes.ReliableToServer);
+        ClientManager.RelayNative(data, NativeMessageTag.PermissionCommandRequest, CommonMessageRoutes.ReliableToServer);
     }
 }

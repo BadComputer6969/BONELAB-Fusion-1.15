@@ -1,26 +1,22 @@
 ﻿using LabFusion.Data;
 using LabFusion.Player;
-using LabFusion.Representation;
 using LabFusion.Utilities;
 using LabFusion.Scene;
 using LabFusion.Preferences.Server;
 using LabFusion.Senders;
-using LabFusion.Entities;
 using LabFusion.Network.Serialization;
 using LabFusion.Safety;
+using LabFusion.Moderation;
 
 namespace LabFusion.Network;
 
 public class ConnectionRequestData : INetSerializable
 {
-    public ulong BackupPlatformID;
     public Version Version;
-    public string AvatarBarcode;
-    public SerializedAvatarStats AvatarStats;
-    public Dictionary<string, string> InitialMetadata;
-    public List<string> InitialEquippedItems;
 
-    public int? GetSize() => sizeof(ulong) + Version.GetSize() + AvatarBarcode.GetSize() + SerializedAvatarStats.Size + InitialMetadata.GetSize() + InitialEquippedItems.GetSize();
+    public Dictionary<string, string> InitialMetadata;
+
+    public int? GetSize() => Version.GetSize() + InitialMetadata.GetSize();
 
     public bool IsValid { get; private set; } = true;
 
@@ -28,12 +24,9 @@ public class ConnectionRequestData : INetSerializable
     {
         try
         {
-            serializer.SerializeValue(ref BackupPlatformID);
             serializer.SerializeValue(ref Version);
-            serializer.SerializeValue(ref AvatarBarcode);
-            serializer.SerializeValue(ref AvatarStats);
+
             serializer.SerializeValue(ref InitialMetadata);
-            serializer.SerializeValue(ref InitialEquippedItems);
         }
         catch (Exception e)
         {
@@ -43,18 +36,14 @@ public class ConnectionRequestData : INetSerializable
         }
     }
 
-    public static ConnectionRequestData Create(ulong longId, Version version, string avatarBarcode, SerializedAvatarStats stats)
+    public static ConnectionRequestData Create(Version version)
     {
         LocalPlayer.InvokeApplyInitialMetadata();
 
         return new ConnectionRequestData()
         {
-            BackupPlatformID = longId,
             Version = version,
-            AvatarBarcode = avatarBarcode,
-            AvatarStats = stats,
             InitialMetadata = LocalPlayer.Metadata.Metadata.LocalDictionary,
-            InitialEquippedItems = InternalServerHelpers.GetInitialEquippedItems(),
         };
     }
 }
@@ -65,46 +54,56 @@ public class ConnectionRequestMessage : NativeMessageHandler
 
     public override ExpectedReceiverType ExpectedReceiver => ExpectedReceiverType.ServerOnly;
 
+    public override bool AllowConnectingClients => true;
+
     protected override void OnHandleMessage(ReceivedMessage received)
     {
         var data = received.ReadData<ConnectionRequestData>();
 
-        ulong platformID = received.PlatformID ?? data.BackupPlatformID;
+        if (!received.SenderPlatformID.HasValue)
+        {
+            FusionLogger.Error("A client attempted to connect, but ReceivedMessage.PlatformID was not set! Make sure that a unique ID is being passed in for connecting clients!");
+            return;
+        }
+
+        ClientPlatformID platformID = received.SenderPlatformID.Value;
 
         var newSmallId = PlayerIDManager.GetUniquePlayerID();
+
+        bool isListenServer = ClientManager.IsClientConnecting && platformID == PlayerIDManager.LocalPlatformID;
 
         // No unused ids available
         if (!newSmallId.HasValue)
         {
-            ConnectionSender.SendConnectionDeny(platformID, "Server ran out of space! Wait for someone to leave.");
+            ServerManager.SendDisconnect(platformID, "Server ran out of space! Wait for someone to leave.");
             return;
         }
 
         // Player already is in the server?
         if (PlayerIDManager.GetPlayerID(platformID) != null)
         {
-            ConnectionSender.SendConnectionDeny(platformID, "You attempted to join, but the server detects you as already in it?");
+            ServerManager.SendDisconnect(platformID, "You attempted to join, but the server detects you as already in it?");
             return;
         }
 
         // If the connection request is invalid, deny it
         if (!data.IsValid)
         {
-            ConnectionSender.SendConnectionDeny(platformID, "Connection request was invalid. You are likely on mismatching versions.");
+            ServerManager.SendDisconnect(platformID, "Connection request was invalid. You are likely on mismatching versions.");
             return;
         }
 
         // Check if theres too many players
         if (PlayerIDManager.PlayerCount >= byte.MaxValue || PlayerIDManager.PlayerCount >= SavedServerSettings.MaxPlayers.Value)
         {
-            ConnectionSender.SendConnectionDeny(platformID, "Server is full! Wait for someone to leave.");
+            ServerManager.SendDisconnect(platformID, "Server is full! Wait for someone to leave.");
             return;
         }
 
         // Make sure we aren't loading
-        if (FusionSceneManager.IsLoading())
+        if (!isListenServer && FusionSceneManager.IsLoading())
         {
-            ConnectionSender.SendConnectionDeny(platformID, "Host is loading.");
+            ServerManager.SendDisconnect(platformID, "Host is loading.");
             return;
         }
 
@@ -113,7 +112,7 @@ public class ConnectionRequestMessage : NativeMessageHandler
 
         if (!isVerified)
         {
-            ConnectionSender.SendConnectionDeny(platformID, "Server is private.");
+            ServerManager.SendDisconnect(platformID, "Server is private.");
             return;
         }
 
@@ -126,13 +125,13 @@ public class ConnectionRequestMessage : NativeMessageHandler
             {
                 default:
                 case VersionResult.Unknown:
-                    ConnectionSender.SendConnectionDeny(platformID, "Unknown Version Mismatch");
+                    ServerManager.SendDisconnect(platformID, "Unknown Version Mismatch");
                     break;
                 case VersionResult.Lower:
-                    ConnectionSender.SendConnectionDeny(platformID, "Server is on an older version. Downgrade your version or notify the host.");
+                    ServerManager.SendDisconnect(platformID, "Server is on an older version. Downgrade your version or notify the host.");
                     break;
                 case VersionResult.Higher:
-                    ConnectionSender.SendConnectionDeny(platformID, "Server is on a newer version. Update your version.");
+                    ServerManager.SendDisconnect(platformID, "Server is on a newer version. Update your version.");
                     break;
             }
 
@@ -140,12 +139,12 @@ public class ConnectionRequestMessage : NativeMessageHandler
         }
 
         // Get the permission level
-        FusionPermissions.FetchPermissionLevel(platformID, out var level, out _);
+        var level = PlayerPermissions.GetPermissionLevel(platformID);
 
         // Check for banning
-        if (NetworkHelper.IsBanned(platformID))
+        if (ModerationManager.IsBanned(platformID))
         {
-            ConnectionSender.SendConnectionDeny(platformID, "Banned from Server");
+            ServerManager.SendDisconnect(platformID, "Banned from Server");
             return;
         }
 
@@ -154,7 +153,7 @@ public class ConnectionRequestMessage : NativeMessageHandler
 
         if (globalBanInfo != null && SavedServerSettings.Privacy.Value != ServerPrivacy.FRIENDS_ONLY)
         {
-            ConnectionSender.SendConnectionDeny(platformID, globalBanInfo.Reason);
+            ServerManager.SendDisconnect(platformID, globalBanInfo.Reason);
             return;
         }
 
@@ -162,72 +161,66 @@ public class ConnectionRequestMessage : NativeMessageHandler
         data.InitialMetadata[nameof(PlayerMetadata.PermissionLevel)] = level.ToString();
 
         // Create new PlayerID
-        var playerId = new PlayerID(platformID, newSmallId.Value, data.InitialMetadata, data.InitialEquippedItems);
-
-        // Finally, check for dynamic connection disallowing
-        if (!MultiplayerHooking.CheckShouldAllowConnection(playerId, out string reason))
-        {
-            ConnectionSender.SendConnectionDeny(platformID, reason);
-            return;
-        }
+        PlayerIDManager.RegisterPlayer(platformID, newSmallId.Value, data.InitialMetadata, true, out var playerID);
 
         // All checks have succeeded, let the player into the server
-        OnConnectionAllowed(playerId, platformID, data);
+        OnConnectionAllowed(playerID, platformID);
     }
 
-    private static void OnConnectionAllowed(PlayerID playerID, ulong platformID, ConnectionRequestData data)
+    private static void OnConnectionAllowed(PlayerID playerID, ClientPlatformID platformID)
     {
-        // Reserve the player's smallID so that other players don't steal it
-        PlayerIDManager.ReserveSmallID(playerID.SmallID);
+        BroadcastConnection(playerID);
 
-        // Send the new player to all existing players (and the new player so they know they exist)
-        ConnectionSender.SendPlayerJoin(playerID, data.AvatarBarcode, data.AvatarStats);
-
-        // Now we send all of our other players to the new player
-        foreach (var id in PlayerIDManager.PlayerIDs)
-        {
-            // Don't resend the new player to themselves
-            if (id.SmallID == playerID.SmallID)
-            {
-                continue;
-            }
-
-            string barcode;
-            SerializedAvatarStats stats;
-
-            if (id.SmallID == PlayerIDManager.HostSmallID)
-            {
-                barcode = RigData.RigAvatarId;
-                stats = RigData.RigAvatarStats;
-            }
-            else if (NetworkPlayerManager.TryGetPlayer(id.SmallID, out var rep))
-            {
-                barcode = rep.AvatarSetter.AvatarBarcode;
-                stats = rep.AvatarSetter.AvatarStats;
-            }
-            else
-            {
-                continue;
-            }
-
-            ConnectionSender.SendPlayerCatchup(platformID, id, barcode, stats);
-        }
+        CatchupConnections(platformID);
 
         // Now, make sure the player loads into the scene
         LoadSender.SendLevelLoad(FusionSceneManager.Barcode, FusionSceneManager.LoadBarcode, platformID);
 
         // Send the dynamics list
-        var assignData = DynamicsAssignData.Create();
+        using var message = NetMessage.CreateNative(DynamicsAssignData.Create(), NativeMessageTag.DynamicsAssignment, CommonMessageRoutes.None);
 
-        using (var writer = NetWriter.Create(assignData.GetSize()))
-        {
-            assignData.Serialize(writer);
-
-            using var message = NetMessage.Create(NativeMessageTag.DynamicsAssignment, writer, CommonMessageRoutes.None);
-            MessageSender.SendFromServer(platformID, NetworkChannel.Reliable, message);
-        }
+        ServerManager.SendToClient(message, NetworkChannel.Reliable, platformID);
 
         // Send the active server settings
         LobbyInfoManager.SendLobbyInfo(platformID);
+    }
+
+    private static void BroadcastConnection(PlayerID playerID)
+    {
+        var response = new ConnectionResponseData()
+        {
+            PlatformID = playerID.PlatformID,
+            SmallID = playerID.SmallID,
+            InitialMetadata = playerID.Metadata.Metadata.LocalDictionary,
+            IsJoining = true,
+        };
+
+        ServerManager.SendToClientsNative(response, NativeMessageTag.ConnectionResponse, NetworkChannel.Reliable);
+    }
+
+    private static void CatchupConnections(ClientPlatformID client)
+    {
+        foreach (var playerID in PlayerIDManager.PlayerIDs)
+        {
+            if (playerID.PlatformID == client)
+            {
+                continue;
+            }
+
+            CatchupConnection(client, playerID);
+        }
+    }
+
+    private static void CatchupConnection(ClientPlatformID client, PlayerID existingPlayerID)
+    {
+        var response = new ConnectionResponseData()
+        {
+            PlatformID = existingPlayerID.PlatformID,
+            SmallID = existingPlayerID.SmallID,
+            InitialMetadata = existingPlayerID.Metadata.Metadata.LocalDictionary,
+            IsJoining = false,
+        };
+
+        ServerManager.SendToClientNative(response, NativeMessageTag.ConnectionResponse, NetworkChannel.Reliable, client);
     }
 }

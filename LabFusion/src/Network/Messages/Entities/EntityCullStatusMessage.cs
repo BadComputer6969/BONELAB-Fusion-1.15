@@ -26,7 +26,7 @@ public class EntityCullStatusMessage : NativeMessageHandler
 
     protected override void OnHandleMessage(ReceivedMessage received)
     {
-        var sender = received.Sender;
+        var sender = received.SenderSmallID;
 
         if (!sender.HasValue)
         {
@@ -39,7 +39,7 @@ public class EntityCullStatusMessage : NativeMessageHandler
         var entity = data.GetEntity();
 
         // Validate the entity
-        if (entity == null || !entity.IsRegistered || entity.OwnerID == null || entity.OwnerID != sender.Value)
+        if (entity == null || !entity.IsRegistered || entity.OwnerID == null || entity.OwnerID.SmallID != sender.Value)
         {
             return;
         }
@@ -52,6 +52,6 @@ public class EntityCullStatusMessage : NativeMessageHandler
             return;
         }
 
-        networkProp.OnReceiveCullStatus(data.IsCulled);
+        networkProp.ReceiveCullStatus(data.IsCulled);
     }
 }

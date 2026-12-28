@@ -1,36 +1,27 @@
-﻿using LabFusion.Data;
-using LabFusion.Entities;
-using LabFusion.Network.Serialization;
+﻿using LabFusion.Network.Serialization;
 using LabFusion.Player;
 
 namespace LabFusion.Network;
 
 public class ConnectionResponseData : INetSerializable
 {
-    public PlayerID PlayerID = null;
-    public string AvatarBarcode = null;
-    public SerializedAvatarStats AvatarStats = null;
-    public bool IsInitialJoin = false;
+    public ClientPlatformID PlatformID;
 
-    public int? GetSize() => PlayerID.GetSize() + AvatarBarcode.GetSize() + SerializedAvatarStats.Size + sizeof(bool);
+    public ClientSmallID SmallID;
+
+    public Dictionary<string, string> InitialMetadata;
+
+    public bool IsJoining = false;
+
+    public int? GetSize() => PlatformID.GetSize() + SmallID.GetSize() + InitialMetadata.GetSize() + sizeof(bool);
 
     public void Serialize(INetSerializer serializer)
     {
-        serializer.SerializeValue(ref PlayerID);
-        serializer.SerializeValue(ref AvatarBarcode);
-        serializer.SerializeValue(ref AvatarStats);
-        serializer.SerializeValue(ref IsInitialJoin);
-    }
+        serializer.SerializeValue(ref PlatformID);
+        serializer.SerializeValue(ref SmallID);
+        serializer.SerializeValue(ref InitialMetadata);
 
-    public static ConnectionResponseData Create(PlayerID id, string avatarBarcode, SerializedAvatarStats stats, bool isInitialJoin)
-    {
-        return new ConnectionResponseData()
-        {
-            PlayerID = id,
-            AvatarBarcode = avatarBarcode,
-            AvatarStats = stats,
-            IsInitialJoin = isInitialJoin,
-        };
+        serializer.SerializeValue(ref IsJoining);
     }
 }
 
@@ -44,32 +35,18 @@ public class ConnectionResponseMessage : NativeMessageHandler
     {
         var data = received.ReadData<ConnectionResponseData>();
 
-        // Insert the id into our list
-        data.PlayerID.Insert();
-
-        // Check the id to see if its our own
-        // If it is, just update our self reference
-        if (data.PlayerID.PlatformID == PlayerIDManager.LocalPlatformID)
+        // If the connected user is us, notify that the connection has been authorized
+        if (PlayerIDManager.IsClientMe(data.PlatformID))
         {
-            PlayerIDManager.ApplyLocalID();
-
-            NetworkPlayerManager.CreateLocalPlayer();
-
-            InternalServerHelpers.OnJoinServer();
+            ClientManager.OnConnectionAuthorized();
         }
-        // Otherwise, create a network player
-        else
-        {
-            InternalServerHelpers.OnPlayerJoined(data.PlayerID, data.IsInitialJoin);
 
-            var networkPlayer = NetworkPlayerManager.CreateNetworkPlayer(data.PlayerID);
-            networkPlayer.AvatarSetter.SwapAvatar(data.AvatarStats, data.AvatarBarcode);
-        }
+        PlayerIDManager.RegisterPlayer(data.PlatformID, data.SmallID, data.InitialMetadata, data.IsJoining, out var playerID);
 
         // Send catchup messages now that the user is registered
-        if (NetworkInfo.IsHost)
+        if (ServerManager.IsServerRunning)
         {
-            CatchupPlayer(data.PlayerID);
+            CatchupPlayer(playerID);
         }
     }
 

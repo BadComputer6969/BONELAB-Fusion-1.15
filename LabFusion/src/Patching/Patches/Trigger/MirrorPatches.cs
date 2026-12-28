@@ -5,13 +5,12 @@ using UnityEngine;
 using Il2CppSLZ.Marrow;
 using Il2CppSLZ.Marrow.AI;
 
-using LabFusion.SDK.Points;
 using LabFusion.Player;
 using LabFusion.Network;
 using LabFusion.MonoBehaviours;
-using LabFusion.Representation;
 using LabFusion.Utilities;
 using LabFusion.Entities;
+using LabFusion.SDK.Wearables;
 
 namespace LabFusion.Patching;
 
@@ -22,7 +21,7 @@ public static class MirrorPatches
     [HarmonyPatch(nameof(Mirror.WriteTransforms))]
     public static void WriteTransforms(Mirror __instance)
     {
-        if (!NetworkInfo.HasServer)
+        if (!NetworkManager.HasServer)
         {
             return;
         }
@@ -60,7 +59,7 @@ public static class MirrorPatches
             return true;
         }
 
-        if (NetworkInfo.HasServer)
+        if (NetworkManager.HasServer)
             return OnEnterMultiplayer(__instance, triggerRefProxy);
         else
             return OnEnterSingleplayer(__instance, triggerRefProxy);
@@ -68,22 +67,7 @@ public static class MirrorPatches
 
     private static bool OnEnterSingleplayer(Mirror __instance, TriggerRefProxy proxy)
     {
-        var rigManager = RigManager.Cache.Get(proxy.root);
-
-        foreach (var item in PointItemManager.LoadedItems)
-        {
-            if (item.IsEquipped)
-            {
-                item.OnUpdateObjects(new PointItemPayload()
-                {
-                    type = PointItemPayloadType.MIRROR,
-                    rigManager = rigManager,
-                    mirror = __instance,
-                    playerId = PlayerIDManager.LocalID,
-                }, true);
-            }
-        }
-
+        WearableManager.LocalDisplayer.AddReflectionOrigin(__instance._reflectTran);
         return true;
     }
 
@@ -91,17 +75,17 @@ public static class MirrorPatches
     {
         // Check if we have a identifier
         RigManager rig = null;
-        PlayerID playerId;
+        PlayerID playerID;
 
         // If we do, get the rig manager and id
         var identifier = __instance.GetComponent<MirrorIdentifier>();
         if (identifier != null)
         {
-            playerId = PlayerIDManager.GetPlayerID(identifier.id);
+            playerID = PlayerIDManager.GetPlayerID(identifier.ID);
 
-            if (playerId != null && PlayerRepUtilities.TryGetReferences(playerId, out var references))
+            if (playerID != null && NetworkPlayerManager.TryGetPlayer(playerID.SmallID, out var player))
             {
-                rig = references.RigManager;
+                rig = player.NetworkRig.RigRefs.RigManager;
             }
         }
         // Otherwise, clone the mirror and setup IDs
@@ -114,12 +98,12 @@ public static class MirrorPatches
                 return true;
             }
 
-            byte targetId = player.PlayerID.SmallID;
+            ClientSmallID targetId = player.PlayerID.SmallID;
 
             // Add identifiers
             identifier = __instance.gameObject.AddComponent<MirrorIdentifier>();
-            byte localId = PlayerIDManager.LocalSmallID;
-            identifier.id = localId;
+            ClientSmallID localId = PlayerIDManager.LocalSmallID.Value;
+            identifier.ID = localId;
 
             Transform root = new GameObject("Fusion Mirror Root").transform;
             root.gameObject.SetActive(false);
@@ -128,7 +112,7 @@ public static class MirrorPatches
 
             for (byte i = 0; i < 5; i++)
             {
-                if (i == localId)
+                if (i == (byte)localId)
                 {
                     i++;
                 }
@@ -139,7 +123,7 @@ public static class MirrorPatches
                 var clone = GameObject.Instantiate(__instance.gameObject, cloneRoot, true);
                 clone.name = __instance.gameObject.name;
 
-                clone.GetComponent<MirrorIdentifier>().id = i;
+                clone.GetComponent<MirrorIdentifier>().ID = new(i);
 
                 var newMirror = clone.GetComponent<Mirror>();
                 var newReflectTran = GameObject.Instantiate(newMirror._reflectTran.gameObject, cloneRoot, true);
@@ -153,38 +137,31 @@ public static class MirrorPatches
             root.gameObject.SetActive(true);
 
             // Get values
-            if (identifier.id != targetId)
+            if (identifier.ID != targetId)
             {
                 return false;
             }
 
-            playerId = PlayerIDManager.GetPlayerID(identifier.id);
+            playerID = PlayerIDManager.GetPlayerID(identifier.ID);
 
-            if (playerId != null && PlayerRepUtilities.TryGetReferences(playerId, out var references))
+            if (playerID != null && NetworkPlayerManager.TryGetPlayer(playerID.SmallID, out var identifiedPlayer))
             {
-                rig = references.RigManager;
+                rig = identifiedPlayer.NetworkRig.RigRefs.RigManager;
             }
         }
 
-        if (rig == null || playerId == null)
+        if (rig == null || playerID == null)
             return false;
 
         bool isTarget = TriggerUtilities.IsMatchingRig(proxy, rig);
 
         if (isTarget)
         {
-            foreach (var item in PointItemManager.LoadedItems)
+            var wearableDisplayer = WearableManager.GetWearableDisplayer(rig);
+
+            if (wearableDisplayer != null)
             {
-                if (playerId.HasEquipped(item))
-                {
-                    item.OnUpdateObjects(new PointItemPayload()
-                    {
-                        type = PointItemPayloadType.MIRROR,
-                        rigManager = rig,
-                        mirror = __instance,
-                        playerId = playerId,
-                    }, true);
-                }
+                wearableDisplayer.AddReflectionOrigin(__instance._reflectTran);
             }
         }
 
@@ -207,7 +184,7 @@ public static class MirrorPatches
             return true;
         }
 
-        if (NetworkInfo.HasServer)
+        if (NetworkManager.HasServer)
             return OnExitMultiplayer(__instance, triggerRefProxy);
         else
             return OnExitSingleplayer(__instance, triggerRefProxy);
@@ -223,10 +200,12 @@ public static class MirrorPatches
         var identifier = __instance.GetComponent<MirrorIdentifier>();
         if (identifier != null)
         {
-            playerId = PlayerIDManager.GetPlayerID(identifier.id);
+            playerId = PlayerIDManager.GetPlayerID(identifier.ID);
 
-            if (playerId != null && PlayerRepUtilities.TryGetReferences(playerId, out var references))
-                rig = references.RigManager;
+            if (playerId != null && NetworkPlayerManager.TryGetPlayer(playerId.SmallID, out var identifiedPlayer))
+            {
+                rig = identifiedPlayer.NetworkRig.RigRefs.RigManager;
+            }
         }
 
         if (rig == null || playerId == null)
@@ -236,18 +215,11 @@ public static class MirrorPatches
 
         if (isTarget)
         {
-            foreach (var item in PointItemManager.LoadedItems)
+            var wearableDisplayer = WearableManager.GetWearableDisplayer(rig);
+
+            if (wearableDisplayer != null)
             {
-                if (playerId.EquippedItems.Contains(item.Barcode))
-                {
-                    item.OnUpdateObjects(new PointItemPayload()
-                    {
-                        type = PointItemPayloadType.MIRROR,
-                        rigManager = rig,
-                        mirror = __instance,
-                        playerId = playerId,
-                    }, false);
-                }
+                wearableDisplayer.RemoveReflectionOrigin(__instance._reflectTran);
             }
         }
 
@@ -256,22 +228,7 @@ public static class MirrorPatches
 
     private static bool OnExitSingleplayer(Mirror __instance, TriggerRefProxy proxy)
     {
-        var rigManager = RigManager.Cache.Get(proxy.root);
-
-        foreach (var item in PointItemManager.LoadedItems)
-        {
-            if (item.IsEquipped)
-            {
-                item.OnUpdateObjects(new PointItemPayload()
-                {
-                    type = PointItemPayloadType.MIRROR,
-                    rigManager = rigManager,
-                    mirror = __instance,
-                    playerId = PlayerIDManager.LocalID,
-                }, false);
-            }
-        }
-
+        WearableManager.LocalDisplayer.RemoveReflectionOrigin(__instance._reflectTran);
 
         return true;
     }

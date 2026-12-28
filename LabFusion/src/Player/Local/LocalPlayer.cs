@@ -5,6 +5,7 @@ using Il2CppSLZ.Marrow;
 using LabFusion.Data;
 using LabFusion.Entities;
 using LabFusion.Extensions;
+using LabFusion.Marrow.Extensions;
 using LabFusion.Network;
 using LabFusion.Utilities;
 
@@ -21,32 +22,30 @@ public static class LocalPlayer
 
     public static Action<RigManager>? OnLocalRigCreated { get; set; }
 
-    public static bool RagdollOnDeath => NetworkInfo.HasServer;
+    public static bool RagdollOnDeath => NetworkManager.HasServer;
 
-    private static string _username = "Player";
     public static string Username
     {
-        get
-        {
-            return _username;
-        }
+        get => _username;
         set
         {
             _username = value;
 
             Metadata.Username.SetValue(value);
 
-            OnUsernameChanged?.InvokeSafe(value, "executing OnUsernameChanged");
+            UsernameChanged?.InvokeSafe(value, "invoking UsernameChanged event");
         }
     }
 
-    public static event Action<string>? OnUsernameChanged;
+    public static event Action<string>? UsernameChanged;
 
     public static event Action? OnApplyInitialMetadata;
 
     public static PlayerMetadata Metadata { get; } = new();
 
-    internal static void OnInitializeMelon()
+    private static string _username = "Player";
+
+    internal static void Initialize()
     {
         Metadata.CreateMetadata();
 
@@ -57,7 +56,22 @@ public static class LocalPlayer
         LocalHealth.OnInitializeMelon();
         LocalVision.OnInitializeMelon();
         LocalControls.OnInitializeMelon();
+
+        NetworkLayerManager.LogInCompleted += OnLoggedIn;
+        NetworkLayerManager.LogOutCompleted += OnLoggedOut;
     }
+
+    private static void OnLoggedIn(NetworkLayer layer)
+    {
+        layer.GetLocalUsername(OnUsernameFound);
+
+        static void OnUsernameFound(string username)
+        {
+            Username = username;
+        }
+    }
+
+    private static void OnLoggedOut(NetworkLayer layer) => Username = "Player";
 
     internal static void OnFixedUpdate()
     {
@@ -68,9 +82,9 @@ public static class LocalPlayer
     {
         Metadata.Metadata.ForceSetLocalMetadata(key, value);
 
-        var localId = PlayerIDManager.LocalID;
+        var localID = PlayerIDManager.LocalID;
 
-        localId?.Metadata.Metadata.TrySetMetadata(key, value);
+        localID?.Metadata.Metadata.TrySetMetadata(key, value);
 
         return true;
     }
@@ -79,9 +93,9 @@ public static class LocalPlayer
     {
         Metadata.Metadata.ForceRemoveLocalMetadata(key);
 
-        var localId = PlayerIDManager.LocalID;
+        var localID = PlayerIDManager.LocalID;
 
-        localId?.Metadata.Metadata.TryRemoveMetadata(key);
+        localID?.Metadata.Metadata.TryRemoveMetadata(key);
 
         return true;
     }
@@ -97,12 +111,12 @@ public static class LocalPlayer
     /// <returns></returns>
     public static NetworkPlayer? GetNetworkPlayer()
     {
-        if (!NetworkInfo.HasServer)
+        if (!ClientManager.IsClientConnected)
         {
             return null;
         }
 
-        if (NetworkPlayerManager.TryGetPlayer(PlayerIDManager.LocalID, out var player))
+        if (NetworkPlayerManager.TryGetPlayer(PlayerIDManager.LocalID.SmallID, out var player))
         {
             return player;
         }

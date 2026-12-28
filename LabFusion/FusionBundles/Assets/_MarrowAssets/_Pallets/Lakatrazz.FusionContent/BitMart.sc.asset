@@ -18,16 +18,17 @@ MonoBehaviour:
   _description: Void-powered shop connected directly to all of MythOS's clothing
     centers.
   _unlockable: 0
-  _redacted: 1
+  _redacted: 0
   _tags:
   - Fusion
+  - Singleplayer Only
   _boneTags:
     _tags: []
   _mainAsset:
     _assetGUID: 6d0197f34937bb849b28d98d27baedd6
     _editorAssetChanged: 0
   _previewMesh:
-    _assetGUID: 9b1b9af6d6b583c4fa4b59903eefb7f4
+    _assetGUID: 86ff5595779d9c34dafe200544e77d76
     _editorAssetChanged: 1
   _customQuality: 0
   _previewMeshQuality: 0.5

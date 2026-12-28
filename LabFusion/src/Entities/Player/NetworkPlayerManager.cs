@@ -2,24 +2,13 @@
 using Il2CppSLZ.Marrow.Interaction;
 
 using LabFusion.Player;
-using LabFusion.Utilities;
-using LabFusion.Data;
+using LabFusion.Network;
 
 namespace LabFusion.Entities;
 
 public static class NetworkPlayerManager
 {
-    private static readonly EntityUpdatableManager _updatableManager = new();
-    public static EntityUpdatableManager UpdatableManager => _updatableManager;
-
-    public static void OnInitializeManager()
-    {
-        // Reserve all player ids
-        for (var i = PlayerIDManager.MinPlayerID; i <= PlayerIDManager.MaxPlayerID; i++)
-        {
-            NetworkEntityManager.IDManager.RegisteredEntities.ReserveID((ushort)i);
-        }
-    }
+    public static EntityUpdatableManager UpdatableManager { get; } = new();
 
     public static bool HasExternalPlayer(RigManager rigManager)
     {
@@ -31,7 +20,7 @@ public static class NetworkPlayerManager
         return !player.NetworkEntity.IsOwner;
     }
 
-    public static bool HasExternalPlayer(byte playerID)
+    public static bool HasExternalPlayer(ClientSmallID playerID)
     {
         if (!TryGetPlayer(playerID, out var player))
         {
@@ -43,19 +32,19 @@ public static class NetworkPlayerManager
 
     public static bool HasPlayer(RigManager rigManager)
     {
-        return NetworkPlayer.RigCache.ContainsSource(rigManager);
+        return TryGetPlayer(rigManager, out _);
     }
 
     public static bool HasPlayer(byte playerID)
     {
-        return NetworkEntityManager.IDManager.RegisteredEntities.HasEntity(playerID);
+        return NetworkEntityManager.IDManager.RegisteredEntities.HasEntity(new(playerID));
     }
 
-    public static bool TryGetPlayer(byte playerID, out NetworkPlayer player)
+    public static bool TryGetPlayer(ClientSmallID playerID, out NetworkPlayer player)
     {
         player = null;
 
-        var entity = NetworkEntityManager.IDManager.RegisteredEntities.GetEntity(playerID);
+        var entity = NetworkEntityManager.GetEntity(new((ushort)playerID));
 
         if (entity == null)
         {
@@ -68,7 +57,14 @@ public static class NetworkPlayerManager
 
     public static bool TryGetPlayer(RigManager rigManager, out NetworkPlayer player)
     {
-        return NetworkPlayer.RigCache.TryGet(rigManager, out player);
+        if (NetworkRig.Cache.TryGet(rigManager, out var networkRig))
+        {
+            player = networkRig.NetworkEntity.GetExtender<NetworkPlayer>();
+            return player != null;
+        }
+
+        player = null;
+        return false;
     }
 
     public static bool TryGetPlayer(MarrowEntity marrowEntity, out NetworkPlayer player)
@@ -84,33 +80,38 @@ public static class NetworkPlayerManager
         return player != null;
     }
 
-    public static NetworkPlayer CreateLocalPlayer()
+    internal static void Initialize()
     {
-        return CreateNetworkPlayer(PlayerIDManager.LocalID);
+        ReserveIDs(PlayerIDManager.MinPlayerID, PlayerIDManager.MaxPlayerID);
+
+        PlayerIDManager.PlayerRegistered += OnPlayerRegistered;
     }
 
-    public static NetworkPlayer CreateNetworkPlayer(PlayerID playerID)
+    internal static void OnUpdate(float deltaTime) => UpdatableManager.OnEntityUpdate(deltaTime);
+    internal static void OnFixedUpdate(float deltaTime) => UpdatableManager.OnEntityFixedUpdate(deltaTime);
+
+    internal static void OnLateUpdate(float deltaTime) => UpdatableManager.OnEntityLateUpdate(deltaTime);
+
+    private static void ReserveIDs(int min, int max)
+    {
+        for (var i = min; i <= max; i++)
+        {
+            NetworkEntityManager.IDManager.RegisteredEntities.Reserve(new((ushort)i));
+        }
+    }
+
+    private static void OnPlayerRegistered(PlayerID playerID)
+    {
+        CreateNetworkPlayer(playerID);
+    }
+
+    private static NetworkPlayer CreateNetworkPlayer(PlayerID playerID)
     {
         NetworkEntity networkEntity = new();
         NetworkPlayer networkPlayer = NetworkPlayer.CreatePlayer(networkEntity, playerID);
 
-        NetworkEntityManager.IDManager.RegisterEntity(playerID.SmallID, networkEntity);
+        NetworkEntityManager.IDManager.RegisterEntity(new((ushort)playerID.SmallID), networkEntity);
 
         return networkPlayer;
-    }
-
-    public static void OnUpdate(float deltaTime)
-    {
-        UpdatableManager.OnEntityUpdate(deltaTime);
-    }
-
-    public static void OnFixedUpdate(float deltaTime)
-    {
-        UpdatableManager.OnEntityFixedUpdate(deltaTime);
-    }
-
-    public static void OnLateUpdate(float deltaTime)
-    {
-        UpdatableManager.OnEntityLateUpdate(deltaTime);
     }
 }

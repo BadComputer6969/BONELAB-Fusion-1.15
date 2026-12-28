@@ -8,7 +8,7 @@ using LabFusion.Entities;
 using LabFusion.Marrow.Integration;
 using LabFusion.Network;
 using LabFusion.Player;
-using LabFusion.RPC;
+using LabFusion.Rpc;
 using LabFusion.Utilities;
 using LabFusion.Marrow.Extenders;
 
@@ -264,7 +264,7 @@ public class GamemodeItem : MonoBehaviour
 
     private void Update()
     {
-        if (NetworkInfo.IsHost)
+        if (ServerManager.IsServerRunning)
         {
             CheckTimedDespawn();
             CheckHeldDespawn();

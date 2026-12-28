@@ -4,17 +4,15 @@ using LabFusion.Utilities;
 
 using MelonLoader;
 
-using Newtonsoft.Json.Linq;
-
 using System.Collections;
+using System.Text.Json;
 
 namespace LabFusion.Downloading.ModIO;
 
 public static class ModIOSettings
 {
-    public const string ApiPath = "https://api.mod.io/v1/games/";
-    public const int GameID = 3809; // BONELAB GameID
-    public static string GameApiPath => $"{ApiPath}{GameID}/mods/";
+    public static int GameID { get; set; } = 3809; // BONELAB GameID
+    public static string GameApiPath => $"https://g-{GameID}.modapi.io/v1/games/{GameID}/mods/";
 
     private static string _loadedToken = null;
     public static string LoadedToken => _loadedToken;
@@ -94,11 +92,18 @@ public static class ModIOSettings
             yield break;
         }
 
-        JObject settingsJson = JObject.Parse(settingsTask.Result);
+        try
+        {
+            var token = JsonSerializer.Deserialize<ModSettingsData>(settingsTask.Result).ModIOAccessToken;
 
-        var token = settingsJson["mod.io.access_token"].ToString();
+            EndLoadToken(token);
+        }
+        catch (Exception e)
+        {
+            FusionLogger.LogException("reading mod.io token from settings", e);
 
-        EndLoadToken(token);
+            EndLoadToken(null);
+        }
     }
 
     private static void EndLoadToken(string token)

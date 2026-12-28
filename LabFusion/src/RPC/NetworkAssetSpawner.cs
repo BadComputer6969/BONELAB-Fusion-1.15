@@ -1,13 +1,15 @@
 ﻿using Il2CppSLZ.Marrow.Data;
+using Il2CppSLZ.Marrow.Warehouse;
 
 using LabFusion.Data;
 using LabFusion.Entities;
+using LabFusion.Marrow.Extenders;
 using LabFusion.Marrow.Serialization;
 using LabFusion.Network;
 
 using UnityEngine;
 
-namespace LabFusion.RPC;
+namespace LabFusion.Rpc;
 
 public static class NetworkAssetSpawner
 {
@@ -35,7 +37,7 @@ public static class NetworkAssetSpawner
 
     public struct DespawnRequestInfo
     {
-        public ushort EntityID;
+        public NetworkEntityID EntityID;
 
         public bool DespawnEffect;
     }
@@ -62,16 +64,18 @@ public static class NetworkAssetSpawner
             _callbackQueue.Add(trackerID, info.SpawnCallback);
         }
 
+        Barcode barcode = info.Spawnable.crateRef.Barcode;
+
         var data = new SerializedSpawnData()
         {
-            Barcode = info.Spawnable.crateRef.Barcode.ID,
+            Barcode = barcode.ID,
             SerializedTransform = new SerializedTransform(info.Position, info.Rotation),
             SpawnEffect = info.SpawnEffect,
             TrackerID = trackerID,
             SpawnSource = info.SpawnSource,
         };
 
-        MessageRelay.RelayNative(data, NativeMessageTag.SpawnRequest, CommonMessageRoutes.ReliableToServer);
+        ClientManager.RelayNative(data, NativeMessageTag.SpawnRequest, CommonMessageRoutes.ReliableToServer);
     }
 
     public static void Despawn(DespawnRequestInfo info)
@@ -82,6 +86,45 @@ public static class NetworkAssetSpawner
             DespawnEffect = info.DespawnEffect,
         };
 
-        MessageRelay.RelayNative(data, NativeMessageTag.DespawnRequest, CommonMessageRoutes.ReliableToServer);
+        ClientManager.RelayNative(data, NativeMessageTag.DespawnRequest, CommonMessageRoutes.ReliableToServer);
+    }
+
+    public static bool TryDespawnAll()
+    {
+        if (!ServerManager.IsServerRunning)
+        {
+            return false;
+        }
+
+        var entities = NetworkEntityManager.IDManager.RegisteredEntities.EntityByID.Keys.ToArray();
+
+        foreach (var entity in entities)
+        {
+            var despawnable = entity.GetExtender<IEntityDespawnableExtender>();
+
+            if (despawnable == null)
+            {
+                continue;
+            }
+
+            if (IsFixture(entity))
+            {
+                continue;
+            }
+
+            Despawn(new DespawnRequestInfo() { EntityID = entity.ID, });
+        }
+
+        return true;
+    }
+
+    private static bool IsFixture(NetworkEntity entity)
+    {
+        if (entity.GetExtender<CircuitSocketExtender>() != null)
+        {
+            return true;
+        }
+
+        return false;
     }
 }

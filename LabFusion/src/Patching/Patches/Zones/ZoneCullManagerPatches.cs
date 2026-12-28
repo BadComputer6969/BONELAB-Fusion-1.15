@@ -21,7 +21,7 @@ public static class ZoneCullManagerPatches
 
     public static void Register(int cullerId, MarrowEntity entity)
     {
-        if (!NetworkInfo.HasServer)
+        if (!NetworkManager.HasServer)
         {
             return;
         }
@@ -37,6 +37,6 @@ public static class ZoneCullManagerPatches
         // Send message to move entity's active culler
         var data = new NetworkEntityReference(networkEntity.ID);
 
-        MessageRelay.RelayNative(data, NativeMessageTag.EntityZoneRegister, CommonMessageRoutes.ReliableToOtherClients);
+        ClientManager.RelayNative(data, NativeMessageTag.EntityZoneRegister, CommonMessageRoutes.ReliableToOtherClients);
     }
 }

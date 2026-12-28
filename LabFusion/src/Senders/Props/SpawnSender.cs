@@ -2,6 +2,7 @@
 using LabFusion.Data;
 using LabFusion.Entities;
 using LabFusion.Marrow.Serialization;
+using LabFusion.Player;
 
 namespace LabFusion.Senders;
 
@@ -11,9 +12,9 @@ public static class SpawnSender
     /// Sends a catchup sync message for a pool spawned object.
     /// </summary>
     /// <param name="syncable"></param>
-    public static void SendCatchupSpawn(byte ownerID, string barcode, ushort entityID, SerializedTransform serializedTransform, byte playerID, EntitySource source)
+    public static void SendCatchupSpawn(ClientSmallID ownerID, string barcode, NetworkEntityID entityID, SerializedTransform serializedTransform, ClientSmallID playerID, EntitySource source)
     {
-        if (!NetworkInfo.IsHost)
+        if (!ServerManager.IsServerRunning)
         {
             return;
         }
@@ -31,6 +32,11 @@ public static class SpawnSender
             }
         };
 
-        MessageRelay.RelayNative(data, NativeMessageTag.SpawnResponse, new MessageRoute(playerID, NetworkChannel.Reliable));
+        if (!PlayerIDManager.TryGetPlatformID(playerID, out var platformID))
+        {
+            return;
+        }
+
+        ServerManager.SendToClientNative(data, NativeMessageTag.SpawnResponse, NetworkChannel.Reliable, platformID);
     }
 }

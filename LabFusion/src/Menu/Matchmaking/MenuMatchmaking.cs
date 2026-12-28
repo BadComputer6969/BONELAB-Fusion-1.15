@@ -2,7 +2,7 @@
 using LabFusion.Extensions;
 using LabFusion.Marrow.Proxies;
 using LabFusion.Network;
-using LabFusion.Representation;
+using LabFusion.Permissions;
 using LabFusion.Safety;
 using LabFusion.SDK.Lobbies;
 
@@ -86,6 +86,10 @@ public static class MenuMatchmaking
         GamemodeOptionElement.gameObject.SetActive(supportsMatchmaking);
         SandboxOptionElement.gameObject.SetActive(supportsMatchmaking);
         BrowseOptionElement.gameObject.SetActive(supportsMatchmaking);
+
+        bool supportsServerCode = networkLayer.IsServerCodeSupported;
+
+        CodeOptionElement.gameObject.SetActive(supportsServerCode);
     }
 
     private static void PopulateOptions(Transform optionsTransform)
@@ -164,7 +168,7 @@ public static class MenuMatchmaking
                     return;
                 }
 
-                NetworkHelper.JoinServerByCode(code);
+                ClientManager.ConnectToServerByCode(code);
             });
     }
 
@@ -215,7 +219,7 @@ public static class MenuMatchmaking
 
     public static void AddFilters()
     {
-        foreach (var filter in LobbyFilterManager.LobbyFilters)
+        foreach (var filter in LobbyFilterManager.OptionalFilters)
         {
             AddFilter(SandboxFiltersGroupElement, filter);
         }
@@ -223,11 +227,11 @@ public static class MenuMatchmaking
 
     private static void AddFilter(GroupElement element, ILobbyFilter filter)
     {
-        var filterElement = element.AddElement<BoolElement>(filter.GetTitle());
-        filterElement.Value = filter.IsActive();
+        var filterElement = element.AddElement<BoolElement>(filter.Name);
+        filterElement.Value = filter.IsActive;
         filterElement.OnValueChanged += (v) =>
         {
-            filter.SetActive(v);
+            filter.IsActive = v;
 
             RefreshBrowser();
         };
@@ -248,25 +252,38 @@ public static class MenuMatchmaking
 
         _isSearchingLobbies = true;
 
-        NetworkLayerManager.Layer.Matchmaker?.RequestLobbies(LobbyFilterManager.CreateMatchmakerFilters(), OnLobbiesRequested);
+        var matchmaker = NetworkLayerManager.Layer.Matchmaker;
+
+        if (matchmaker == null)
+        {
+            _isSearchingLobbies = false;
+            return;
+        }
+
+        var query = matchmaker.CreateQuery()
+            .WithPersistentFilters()
+            .WithBrowsingFilters()
+            .WithOptionalFilters();
+
+        matchmaker.SearchLobbies(query, OnLobbiesRequested);
     }
 
-    private static bool CheckLobbyVisibility(IMatchmaker.LobbyInfo info)
+    private static bool CheckLobbyVisibility(LobbyMetadata metadata)
     {
-        switch (info.Metadata.LobbyInfo.Privacy)
+        switch (metadata.LobbyInfo.Privacy)
         {
             case ServerPrivacy.PUBLIC:
                 return true;
             case ServerPrivacy.FRIENDS_ONLY:
-                return NetworkLayerManager.Layer.IsFriend(info.Metadata.LobbyInfo.LobbyID);
+                // TODO: Replace with following check instead
+                return NetworkLayerManager.Layer.IsFriend(new ClientPlatformID(metadata.LobbyInfo.LobbyID.ToString()));
             default:
                 return false;
         }
     }
 
-    private static bool CheckLobbySearch(IMatchmaker.LobbyInfo info, string query)
+    private static bool CheckLobbySearch(LobbyMetadata metadata, string query)
     {
-        var metadata = info.Metadata;
         var levelName = metadata.LobbyInfo.LevelTitle.ToLower();
         var serverName = metadata.LobbyInfo.LobbyName.ToLower();
         var hostName = metadata.LobbyInfo.LobbyHostName.ToLower();
@@ -289,22 +306,22 @@ public static class MenuMatchmaking
         return false;
     }
 
-    public static IEnumerable<IMatchmaker.LobbyInfo> ValidateLobbies(IEnumerable<IMatchmaker.LobbyInfo> lobbies)
+    public static IEnumerable<LobbyMetadata> ValidateLobbies(IEnumerable<LobbyMetadata> lobbies)
     {
         return lobbies.Where(CheckLobbyVisibility);
     }
 
-    private static IEnumerable<IMatchmaker.LobbyInfo> SortLobbies(IEnumerable<IMatchmaker.LobbyInfo> lobbies)
+    private static IEnumerable<LobbyMetadata> SortLobbies(IEnumerable<LobbyMetadata> lobbies)
     {
         return lobbies
-            .OrderBy(l => l.Metadata.LobbyInfo.LobbyHostName)
-            .OrderByDescending(l => l.Metadata.LobbyInfo.PlayerCount)
-            .OrderByDescending(l => l.Metadata.LobbyInfo.LobbyVersion)
-            .OrderBy(l => l.Metadata.LobbyInfo.LevelTitle)
+            .OrderBy(l => l.LobbyInfo.LobbyHostName)
+            .OrderByDescending(l => l.LobbyInfo.PlayerCount)
+            .OrderByDescending(l => l.LobbyInfo.LobbyVersion)
+            .OrderBy(l => l.LobbyInfo.LevelTitle)
             .Where(CheckLobbyVisibility);
     }
 
-    public static bool LoadLobbiesIntoBrowser(IEnumerable<IMatchmaker.LobbyInfo> lobbies) 
+    public static bool LoadLobbiesIntoBrowser(IEnumerable<LobbyMetadata> lobbies) 
     {
         MatchmakingPage.SelectSubPage(4);
 
@@ -328,13 +345,13 @@ public static class MenuMatchmaking
         return foundLobbies;
     }
 
-    private static void OnLobbiesRequested(IMatchmaker.MatchmakerCallbackInfo info)
+    private static void OnLobbiesRequested(Matchmaker.MatchmakerResult result)
     {
         _isSearchingLobbies = false;
 
-        var sortedLobbies = SortLobbies(info.Lobbies)
-            .Where(l => LobbyFilterManager.CheckOptionalFilters(l.Lobby, l.Metadata))
-            .Where(l => LobbyFilterManager.CheckPersistentFilters(l.Lobby, l.Metadata));
+        var sortedLobbies = SortLobbies(result.Lobbies)
+            .Where(l => OLDLobbyFilterManager.CheckOptionalFilters(l))
+            .Where(l => OLDLobbyFilterManager.CheckPersistentFilters(l));
 
         // Enable buttons
         SearchBarElement.gameObject.SetActive(true);
@@ -361,12 +378,12 @@ public static class MenuMatchmaking
         NoServersFoundElement.gameObject.SetActive(!foundLobbies);
     }
 
-    private static void OnShowLobby(IMatchmaker.LobbyInfo info)
+    private static void OnShowLobby(LobbyMetadata metadata)
     {
         MatchmakingPage.SelectSubPage(4);
         BrowserPage.SelectSubPage(1);
 
-        ApplyServerMetadataToLobby(LobbyPanel, info.Lobby, info.Metadata);
+        ApplyServerMetadataToLobby(LobbyPanel, metadata);
     }
 
     private static void OnShowPlayer(PlayerInfo info)
@@ -378,22 +395,20 @@ public static class MenuMatchmaking
         ApplyPlayerToElement(LobbyPanel.ProfileElement, info);
     }
 
-    private static void ApplyLobbyToResult(LobbyResultElement element, IMatchmaker.LobbyInfo info)
+    private static void ApplyLobbyToResult(LobbyResultElement element, LobbyMetadata metadata)
     {
         element.GetReferences();
 
-        var metadata = info.Metadata;
-
         element.OnPressed = () =>
         {
-            OnShowLobby(info);
+            OnShowLobby(metadata);
         };
 
         var levelColor = Color.white;
         var versionColor = Color.white;
         var playerCountColor = Color.white;
 
-        if (!metadata.ClientHasLevel)
+        if (!metadata.CheckClientHasLevel())
         {
             levelColor = Color.yellow;
         }
@@ -411,8 +426,8 @@ public static class MenuMatchmaking
         element.LevelNameText.text = metadata.LobbyInfo.LevelTitle;
         element.LevelNameText.color = levelColor;
 
-        element.ServerNameText.text = TextFilter.FilterCommon(ParseServerName(metadata.LobbyInfo.LobbyName, metadata.LobbyInfo.LobbyHostName));
-        element.HostNameText.text = TextFilter.FilterCommonAndRichText(metadata.LobbyInfo.LobbyHostName);
+        element.ServerNameText.text = InfoFilter.FilterDisplayName(ParseServerName(metadata.LobbyInfo.LobbyName, metadata.LobbyInfo.LobbyHostName));
+        element.HostNameText.text = InfoFilter.FilterIdentifier(metadata.LobbyInfo.LobbyHostName);
 
         element.PlayerCountText.text = string.Format($"{metadata.LobbyInfo.PlayerCount}/{metadata.LobbyInfo.MaxPlayers} Players");
         element.PlayerCountText.color = playerCountColor;
@@ -448,14 +463,14 @@ public static class MenuMatchmaking
         return serverName;
     }
 
-    private static void ApplyServerMetadataToLobby(LobbyElement element, INetworkLobby lobby, LobbyMetadataInfo info)
+    private static void ApplyServerMetadataToLobby(LobbyElement element, LobbyMetadata info)
     {
         var lobbyColor = Color.white;
         var levelColor = Color.white;
         var versionColor = Color.white;
         var playerCountColor = Color.white;
 
-        if (!info.ClientHasLevel)
+        if (!info.CheckClientHasLevel())
         {
             lobbyColor = Color.yellow;
             levelColor = Color.yellow;
@@ -476,7 +491,7 @@ public static class MenuMatchmaking
         element.ServerActionElement
             .Cleared()
             .WithTitle("Join")
-            .Do(info.CreateJoinDelegate(lobby))
+            .Do(info.CreateJoinDelegate())
             .WithColor(lobbyColor);
 
         element.LevelNameElement
@@ -511,10 +526,10 @@ public static class MenuMatchmaking
         element.ServerNameElement.EmptyFormat = "No {0}";
         element.ServerNameElement.TextFormat = "{1}";
 
-        element.ServerNameElement.Value = TextFilter.FilterCommon(ParseServerName(info.LobbyInfo.LobbyName, info.LobbyInfo.LobbyHostName));
+        element.ServerNameElement.Value = InfoFilter.FilterDisplayName(ParseServerName(info.LobbyInfo.LobbyName, info.LobbyInfo.LobbyHostName));
 
         element.HostNameElement
-            .WithTitle(TextFilter.FilterCommonAndRichText(info.LobbyInfo.LobbyHostName));
+            .WithTitle(InfoFilter.FilterIdentifier(info.LobbyInfo.LobbyHostName));
 
         element.DescriptionElement
             .Cleared()
@@ -523,7 +538,7 @@ public static class MenuMatchmaking
         element.DescriptionElement.EmptyFormat = "No {0}";
         element.DescriptionElement.TextFormat = "{1}";
 
-        element.DescriptionElement.Value = TextFilter.FilterCommon(info.LobbyInfo.LobbyDescription);
+        element.DescriptionElement.Value = InfoFilter.FilterDescription(info.LobbyInfo.LobbyDescription);
 
         element.MoreElement
             .Cleared()
@@ -611,7 +626,7 @@ public static class MenuMatchmaking
 
         foreach (var player in info.LobbyInfo.PlayerList.Players)
         {
-            var username = TextFilter.FilterCommonAndRichText(player.Username);
+            var username = InfoFilter.FilterIdentifier(player.Username);
             
             var playerResult = playerListPage.AddElement<PlayerResultElement>(username);
 
@@ -636,14 +651,14 @@ public static class MenuMatchmaking
 
     private static void ApplyPlayerToElement(PlayerElement element, PlayerInfo info)
     {
-        element.UsernameElement.Title = TextFilter.FilterCommonAndRichText(info.Username);
+        element.UsernameElement.Title = InfoFilter.FilterIdentifier(info.Username);
 
         element.NicknameElement.Title = "Nickname";
-        element.NicknameElement.Value = TextFilter.FilterCommon(info.Nickname);
+        element.NicknameElement.Value = InfoFilter.FilterDisplayName(info.Nickname);
         element.NicknameElement.EmptyFormat = "No {0}";
 
         element.DescriptionElement.Title = "Description";
-        element.DescriptionElement.Value = TextFilter.FilterCommon(info.Description);
+        element.DescriptionElement.Value = InfoFilter.FilterDescription(info.Description);
         element.DescriptionElement.EmptyFormat = "No {0}";
 
         element.PermissionsElement

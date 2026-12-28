@@ -16,7 +16,7 @@ public static class FusionPreferences
 
     internal static void SendClientSettings()
     {
-        if (!NetworkInfo.HasServer)
+        if (!NetworkManager.HasServer)
         {
             return;
         }
@@ -26,10 +26,10 @@ public static class FusionPreferences
             Settings = SerializedPlayerSettings.Create()
         };
 
-        MessageRelay.RelayNative(data, NativeMessageTag.PlayerSettings, CommonMessageRoutes.ReliableToOtherClients);
+        ClientManager.RelayNative(data, NativeMessageTag.PlayerSettings, CommonMessageRoutes.ReliableToOtherClients);
     }
 
-    internal static void OnInitializePreferences()
+    internal static void Initialize()
     {
         // Create preferences
         prefCategory = MelonPreferences.CreateCategory("BONELAB Fusion");
@@ -40,10 +40,26 @@ public static class FusionPreferences
 
         // Save category
         prefCategory.SaveToFile(false);
+
+        // Hook events
+        ClientManager.ClientConnected += OnClientConnected;
+        PlayerIDManager.PlayerJoined += OnPlayerJoined;
     }
 
     internal static void OnPreferencesLoaded()
     {
         OnPrefsLoaded?.Invoke();
+    }
+
+    private static void OnClientConnected() => SendClientSettings();
+
+    private static void OnPlayerJoined(PlayerID playerID)
+    {
+        if (playerID.IsMe)
+        {
+            return;
+        }
+
+        SendClientSettings();
     }
 }

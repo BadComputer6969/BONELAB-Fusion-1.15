@@ -1,4 +1,5 @@
 ﻿using Il2CppSLZ.Marrow;
+using Il2CppSLZ.Marrow.Interaction;
 
 using LabFusion.MonoBehaviours;
 using LabFusion.Network;
@@ -23,49 +24,121 @@ public class NetworkConstraint : IEntityExtender
 
     public NetworkEntity NetworkEntity => _networkEntity;
 
+    public bool IsRegistered { get; private set; } = false;
+
     public ConstraintTracker Tracker => _tracker;
 
     public bool IsFirst { get; set; } = false;
 
     public ConstrainerPointPair PointPair { get; set; }
 
-    public ushort OtherId { get; set; } = 0;
+    public NetworkEntityID OtherID { get; set; } = NetworkEntityID.Empty;
+
+    public NetworkEntity BodyEntity { get; set; } = null;
+    public NetworkEntity OtherBodyEntity { get; set; } = null;
 
     public NetworkConstraint(NetworkEntity networkEntity, ConstraintTracker tracker)
     {
         _networkEntity = networkEntity;
         _tracker = tracker;
 
-        networkEntity.HookOnRegistered(OnConstraintRegistered);
-        networkEntity.OnEntityUnregistered += OnConstraintUnregistered;
+        networkEntity.ConnectExtender(this);
     }
 
-    private void OnConstraintRegistered(NetworkEntity entity)
+    public void OnExtenderRegistered()
     {
-        entity.ConnectExtender(this);
+        IsRegistered = true;
 
-        entity.OnEntityCreationCatchup += OnEntityCreationCatchup;
+        NetworkEntity.EntityCreationCatchingUp += OnEntityCreationCatchup;
 
         Cache.Add(Tracker, NetworkEntity);
+
+        GetTrackerEntities();
+
+        if (IsFirst)
+        {
+            LinkTrackerEntities();
+        }
 
         AddDestroySensor();
     }
 
-    private void OnConstraintUnregistered(NetworkEntity entity)
+    public void OnExtenderUnregistered()
     {
-        entity.DisconnectExtender(this);
+        IsRegistered = false;
 
-        entity.OnEntityCreationCatchup -= OnEntityCreationCatchup;
+        NetworkEntity.EntityCreationCatchingUp -= OnEntityCreationCatchup;
 
         if (Tracker != null)
         {
             Cache.Remove(Tracker);
         }
 
+        if (IsFirst)
+        {
+            UnlinkTrackerEntities();
+        }
+
         RemoveDestroySensor();
+
+        UnregisterOtherConstraint();
 
         _tracker = null;
         _networkEntity = null;
+    }
+
+    private void UnregisterOtherConstraint()
+    {
+        var otherEntity = NetworkEntityManager.GetEntity(OtherID);
+
+        if (otherEntity == null)
+        {
+            return;
+        }
+
+        if (!otherEntity.IsRegistered)
+        {
+            return;
+        }
+
+        NetworkEntityManager.IDManager.UnregisterEntity(otherEntity);
+    }
+
+    private void GetTrackerEntities()
+    {
+        var trackerBody = MarrowBody.Cache.Get(Tracker.gameObject);
+
+        if (trackerBody != null && trackerBody.Entity != null)
+        {
+            BodyEntity = IMarrowEntityExtender.Cache.Get(trackerBody.Entity);
+        }
+
+        var otherTrackerBody = MarrowBody.Cache.Get(Tracker.otherTracker.gameObject);
+
+        if (otherTrackerBody != null && otherTrackerBody.Entity != null)
+        {
+            OtherBodyEntity = IMarrowEntityExtender.Cache.Get(otherTrackerBody.Entity);
+        }
+    }
+
+    private void LinkTrackerEntities()
+    {
+        if (BodyEntity == null || OtherBodyEntity == null)
+        {
+            return;
+        }
+
+        BodyEntity.LinkEntity(OtherBodyEntity);
+    }
+
+    private void UnlinkTrackerEntities()
+    {
+        if (BodyEntity == null || OtherBodyEntity == null)
+        {
+            return;
+        }
+
+        BodyEntity.UnlinkEntity(OtherBodyEntity);
     }
 
     private void OnEntityCreationCatchup(NetworkEntity entity, PlayerID player)
@@ -76,11 +149,11 @@ public class NetworkConstraint : IEntityExtender
         }
 
         // Send create message
-        var data = ConstraintCreateData.Create(PlayerIDManager.LocalSmallID, null, PointPair);
+        var data = ConstraintCreateData.Create(PlayerIDManager.LocalSmallID.Value, null, PointPair);
         data.Point1Id = NetworkEntity.ID;
-        data.Point2Id = OtherId;
+        data.Point2Id = OtherID;
 
-        MessageRelay.RelayModule<ConstraintCreateMessage, ConstraintCreateData>(data, new MessageRoute(player.SmallID, NetworkChannel.Reliable));
+        ServerManager.SendToClientModule<ConstraintCreateMessage, ConstraintCreateData>(data, NetworkChannel.Reliable, player.PlatformID);
     }
 
     private void AddDestroySensor()

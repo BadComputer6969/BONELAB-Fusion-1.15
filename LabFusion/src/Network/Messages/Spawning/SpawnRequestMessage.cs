@@ -31,7 +31,7 @@ public class SpawnRequestMessage : NativeMessageHandler
         }
 
         // Check for singleplayer only tag
-        if (CrateFilterer.HasTags<SpawnableCrate>(new(data.Barcode), FusionTags.SingleplayerOnly))
+        if (AssetWarehouseSearcher.HasTags<SpawnableCrate>(new(data.Barcode), FusionTags.SingleplayerOnly))
         {
 #if DEBUG
             FusionLogger.Warn($"Blocking server spawn of spawnable {data.Barcode} because it is tagged Singleplayer Only!");
@@ -40,15 +40,15 @@ public class SpawnRequestMessage : NativeMessageHandler
             return;
         }
 
-        var entityID = NetworkEntityManager.IDManager.RegisteredEntities.AllocateNewID();
+        var entityID = NetworkEntityManager.IDManager.RegisteredEntities.AllocateUniqueID();
 
         var responseData = new SpawnResponseData()
         {
-            OwnerID = received.Sender.Value,
+            OwnerID = received.SenderSmallID.Value,
             EntityID = entityID,
             SpawnData = data,
         };
 
-        MessageRelay.RelayNative(responseData, NativeMessageTag.SpawnResponse, CommonMessageRoutes.ReliableToClients);
+        ServerManager.SendToClientsNative(responseData, NativeMessageTag.SpawnResponse, NetworkChannel.Reliable);
     }
 }

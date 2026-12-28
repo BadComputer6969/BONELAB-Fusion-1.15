@@ -5,11 +5,13 @@ using LabFusion.Data;
 using LabFusion.Downloading;
 using LabFusion.Downloading.ModIO;
 using LabFusion.Marrow;
-using LabFusion.Marrow.Proxies;
-using LabFusion.Menu;
 using LabFusion.Marrow.Patching;
+using LabFusion.Marrow.Proxies;
+using LabFusion.Marrow.Serialization;
+using LabFusion.Menu;
+using LabFusion.Network;
 using LabFusion.Preferences.Client;
-using LabFusion.RPC;
+using LabFusion.Rpc;
 using LabFusion.Utilities;
 
 namespace LabFusion.Scene;
@@ -18,26 +20,28 @@ public static class LevelDownloaderManager
 {
     public struct LevelDownloadInfo
     {
-        public string LevelBarcode;
-        public byte LevelHost;
+        public SerializedCrateReference LevelReference;
+        public ClientSmallID LevelHost;
 
         public Action OnDownloadSucceeded, OnDownloadFailed, OnDownloadCanceled;
     }
 
+    public static bool IsDownloadingLevel { get; private set; } = false;
+
+    public static SerializedCrateReference TargetLevel { get; private set; } = SerializedCrateReference.None;
+
     private static bool _initializedDownloadUI = false;
-    private static bool _downloadingLevel = false;
     private static ModIOFile _downloadingFile = new(-1);
-    private static string _downloadingBarcode = null;
     private static LevelDownloadInfo _downloadingInfo;
 
     public static void OnInitializeMelon()
     {
         MultiplayerHooking.OnUpdate += OnUpdate;
 
-        MultiplayerHooking.OnDisconnected += OnDisconnect;
+        NetworkManager.ServerLost += OnServerLost;
     }
 
-    private static void OnDisconnect()
+    private static void OnServerLost()
     {
         // Incase the player gets stuck in purgatory, disable it on disconnect
         NetworkSceneManager.Purgatory = false;
@@ -45,7 +49,7 @@ public static class LevelDownloaderManager
 
     public static void DownloadLevel(LevelDownloadInfo info)
     {
-        _downloadingBarcode = info.LevelBarcode;
+        TargetLevel = info.LevelReference;
         _downloadingInfo = info;
 
         // Get the maximum amount of bytes that we download before cancelling, to make sure the level isn't too big
@@ -55,7 +59,7 @@ public static class LevelDownloaderManager
         NetworkModRequester.RequestAndInstallMod(new NetworkModRequester.ModInstallInfo()
         {
             Target = info.LevelHost,
-            Barcode = info.LevelBarcode,
+            Barcode = info.LevelReference.Barcode,
             BeginDownloadCallback = OnDownloadBegin,
             FinishDownloadCallback = OnDownloadFinished,
             MaxBytes = maxBytes,
@@ -66,7 +70,7 @@ public static class LevelDownloaderManager
     private static void OnDownloadBegin(NetworkModRequester.ModCallbackInfo info)
     {
         _initializedDownloadUI = false;
-        _downloadingLevel = true;
+        IsDownloadingLevel = true;
         _downloadingFile = info.ModFile;
 
         NetworkSceneManager.Purgatory = true;
@@ -78,7 +82,7 @@ public static class LevelDownloaderManager
     {
         NetworkSceneManager.Purgatory = false;
 
-        _downloadingLevel = false;
+        IsDownloadingLevel = false;
         _downloadingFile = new ModIOFile(-1);
 
         if (info.Result == ModResult.CANCELED)
@@ -107,7 +111,7 @@ public static class LevelDownloaderManager
 
     private static void OnUpdate()
     {
-        if (!_downloadingLevel || ModIODownloader.CurrentTransaction == null)
+        if (!IsDownloadingLevel || ModIODownloader.CurrentTransaction == null)
         {
             return;
         }
@@ -125,7 +129,7 @@ public static class LevelDownloaderManager
         {
             MenuButtonHelper.PopulateTexts(ui.gameObject);
 
-            ui.LevelTitleText.text = $"DOWNLOADING {_downloadingBarcode}";
+            ui.LevelTitleText.text = $"DOWNLOADING {TargetLevel.Title}";
 
             SetUIIcon(ui);
 

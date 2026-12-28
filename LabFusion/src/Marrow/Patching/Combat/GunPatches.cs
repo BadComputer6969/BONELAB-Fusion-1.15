@@ -22,7 +22,7 @@ public static class GunPatches
     public static void OnTriggerGripAttached(Gun __instance, Hand hand)
     {
         // Make sure we're in a server first
-        if (!NetworkInfo.HasServer)
+        if (!NetworkManager.HasServer)
         {
             return;
         }
@@ -92,7 +92,7 @@ public static class GunPatches
             return;
         }
 
-        if (!NetworkInfo.HasServer)
+        if (!NetworkManager.HasServer)
         {
             return;
         }
@@ -113,9 +113,13 @@ public static class GunPatches
             {
                 var ammoCount = __instance._magState != null ? (byte)__instance._magState.AmmoCount : (byte)0;
 
-                var data = GunShotData.Create(ammoCount, gunEntity.ID, (byte)gunExtender.GetIndex(__instance).Value);
+                var data = new GunShotData()
+                {
+                    AmmoCount = ammoCount,
+                    Gun = ComponentIndexData.CreateFromEntity(gunEntity.ID, gunExtender.GetIndex(__instance).Value)
+                };
 
-                MessageRelay.RelayModule<GunShotMessage, GunShotData>(data, CommonMessageRoutes.ReliableToOtherClients);
+                ClientManager.RelayModule<GunShotMessage, GunShotData>(data, CommonMessageRoutes.ReliableToOtherClients);
             }
         }
         catch (Exception e)

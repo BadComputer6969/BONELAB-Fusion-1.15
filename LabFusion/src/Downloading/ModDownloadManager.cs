@@ -1,6 +1,8 @@
 ﻿using Il2CppSLZ.Marrow.Forklift.Model;
+using Il2CppSLZ.Marrow.Warehouse;
 
 using LabFusion.Downloading.ModIO;
+using LabFusion.Marrow;
 using LabFusion.Utilities;
 
 using MelonLoader;
@@ -8,91 +10,19 @@ using MelonLoader;
 using System.Collections;
 using System.IO.Compression;
 
-using UnityEngine;
-
 namespace LabFusion.Downloading;
 
 public static class ModDownloadManager
 {
-    public static string ModsPath => Application.persistentDataPath + "/Mods";
-
-    public static string ModsTempPath => Application.persistentDataPath + "/ModsTemp";
-
-    public static string StagingPath => Application.persistentDataPath + "/FusionStaging";
-
-    public static string DownloadPath => StagingPath + "/Downloads";
-
-    public static string ExportPath => StagingPath + "/Exports";
-
-    private const string _palletExtension = ".pallet.json";
-
-    public static void DeleteTemporaryDirectories()
+    public static void LoadPalletFromZip(string path, ModIOFile modFile, bool cache, Action scheduledCallback = null, DownloadCallback downloadCallback = null)
     {
-        if (Directory.Exists(ModsTempPath))
-        {
-            Directory.Delete(ModsTempPath, true);
-        }
+        MelonCoroutines.Start(CoLoadPalletFromZip(path, modFile, cache, scheduledCallback, downloadCallback));
     }
 
-    public static void ValidateDirectories()
-    {
-        // Create the base staging directory
-        if (!Directory.Exists(StagingPath))
-        {
-            Directory.CreateDirectory(StagingPath);
-        }
-
-        // Create the file path for temporarily loaded mods
-        if (!Directory.Exists(ModsTempPath))
-        {
-            Directory.CreateDirectory(ModsTempPath);
-        }
-
-        // Create the file path for downloads
-        if (!Directory.Exists(DownloadPath))
-        {
-            Directory.CreateDirectory(DownloadPath);
-        }
-
-        // Create the file path for extracted zips
-        if (!Directory.Exists(ExportPath))
-        {
-            Directory.CreateDirectory(ExportPath);
-        }
-    }
-
-    public static string FindPalletJson(string directory)
-    {
-        foreach (var file in Directory.GetFiles(directory))
-        {
-            if (file.EndsWith(_palletExtension))
-            {
-                return file;
-            }
-        }
-
-        foreach (var subDirectory in Directory.GetDirectories(directory))
-        {
-            var file = FindPalletJson(subDirectory);
-
-            if (!string.IsNullOrEmpty(file))
-            {
-                return file;
-            }
-        }
-
-        return string.Empty;
-    }
-
-    public static void LoadPalletFromZip(string path, ModIOFile modFile, bool temporary, Action scheduledCallback = null, DownloadCallback downloadCallback = null)
-    {
-        MelonCoroutines.Start(CoLoadPalletFromZip(path, modFile, temporary, scheduledCallback, downloadCallback));
-    }
-
-    private static IEnumerator CoLoadPalletFromZip(string path, ModIOFile modFile, bool temporary, Action scheduledCallback = null, DownloadCallback downloadCallback = null)
+    private static IEnumerator CoLoadPalletFromZip(string path, ModIOFile modFile, bool cache, Action scheduledCallback = null, DownloadCallback downloadCallback = null)
     {
         var fileName = Path.GetFileNameWithoutExtension(path);
-        var extractedDirectory = ExportPath + "/" + fileName;
+        var extractedDirectory = ModPathManager.ExportPath + "/" + fileName;
 
         // Delete the files if they already exist
         if (Directory.Exists(extractedDirectory))
@@ -133,7 +63,7 @@ public static class ModDownloadManager
 #endif
 
         // Search for pallet path
-        var extractedPallet = FindPalletJson(extractedDirectory);
+        var extractedPallet = ModPathManager.FindPalletJson(extractedDirectory);
 
         if (string.IsNullOrWhiteSpace(extractedPallet))
         {
@@ -160,15 +90,32 @@ public static class ModDownloadManager
         }
 
         var palletDirectoryInfo = new DirectoryInfo(palletDirectory);
+        var palletDirectoryName = palletDirectoryInfo.Name;
 
-        var parentPath = ModsPath;
+        string modsDirectory = cache ? ModPathManager.CachePath : ModPathManager.ModsPath;
 
-        if (temporary)
+        string palletPath = modsDirectory + $"/{palletDirectoryName}";
+
+        var existingPalletManifest = AssetWarehouseSearcher.GetManifest(new Barcode(palletDirectoryName));
+
+        if (existingPalletManifest != null)
         {
-            parentPath = ModsTempPath;
-        }
+            var existingPallet = existingPalletManifest.Pallet;
 
-        var palletPath = parentPath + $"/{palletDirectoryInfo.Name}";
+            // Do not allow pallets matching internal pallets (pallets included with the game) to be replaced
+            if (existingPallet.Internal)
+            {
+                FusionLogger.Warn($"Downloaded pallet matched an existing internal pallet, aborting download!");
+
+                downloadCallback?.Invoke(DownloadCallbackInfo.FailedCallback);
+
+                scheduledCallback?.Invoke();
+
+                yield break;
+            }
+
+            palletPath = Path.GetDirectoryName(existingPalletManifest.PalletPath);
+        }
 
         // Delete pallet folder if it already exists
         if (Directory.Exists(palletPath))
@@ -183,7 +130,7 @@ public static class ModDownloadManager
         Directory.Delete(extractedDirectory, true);
 
         // Add pallet to load queue
-        var jsonPath = FindPalletJson(palletPath);
+        var jsonPath = ModPathManager.FindPalletJson(palletPath);
 
 #if DEBUG
         FusionLogger.Log($"Scheduling pallet for load at path {jsonPath}");
@@ -196,7 +143,7 @@ public static class ModDownloadManager
             ModId = modFile.ModID,
             ModfileId = modFile.FileID.Value,
         };
-        targets.Add(ModIOManager.GetActivePlatform(), modIoModTarget);
+        targets.Add(ModIOManager.GetActiveModTarget(), modIoModTarget);
 
         ModListing listing = new()
         {
@@ -209,14 +156,20 @@ public static class ModDownloadManager
 
         var shipment = new ModForklift.PalletShipment()
         {
-            palletPath = jsonPath,
-            modListing = listing,
-            callback = downloadCallback,
+            Path = jsonPath,
+            Listing = listing,
+            Callback = downloadCallback,
         };
 
         ModForklift.SchedulePalletLoad(shipment);
 
         // Run scheduled callback
         scheduledCallback?.Invoke();
+    }
+
+    internal static void Initialize()
+    {
+        ModPathManager.Initialize();
+        ModCacheManager.Initialize();
     }
 }
