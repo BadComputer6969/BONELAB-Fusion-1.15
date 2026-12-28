@@ -1,0 +1,141 @@
+name: Build Fusion release (DLL + mod.io pallets)
+
+# Builds everything in one run:
+#   1. LabFusion.dll + LabFusionUpdater.dll (+ support modules) on a
+#      GitHub-hosted Windows runner (uses build-dll.yml).
+#   2. Fusion Content + Fusion Cosmetics Marrow pallets for PC
+#      (StandaloneWindows64) and Quest (Android) on the self-hosted
+#      Windows runner (uses build-pallets.yml).
+#   3. One Fusion-<version>-release.zip with the code mod and the built
+#      mod.io pallets for PC and Quest.
+#
+# Triggers:
+#   - Run workflow (manual): download Fusion-Release from the run artefacts.
+#   - Push a tag that starts with "v" (for example v1.15.0): also attaches
+#     the zip to a GitHub Release.
+#
+# Repository secrets: BONELAB_REFS_URL (and optional BONELAB_REFS_TOKEN),
+# see the header of build-dll.yml.
+# Self-hosted runner for the pallets: see the header of build-pallets.yml.
+
+on:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: Build configuration
+        type: choice
+        options:
+          - Release
+          - Debug
+        default: Release
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build-dll:
+    name: Build LabFusion DLL
+    uses: ./.github/workflows/build-dll.yml
+    with:
+      configuration: ${{ inputs.configuration || 'Release' }}
+    secrets: inherit
+
+  build-pallets:
+    name: Pack Fusion pallets
+    uses: ./.github/workflows/build-pallets.yml
+
+  package-release:
+    name: Build release.zip
+    needs: [build-dll, build-pallets]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      CONFIGURATION: ${{ inputs.configuration || 'Release' }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Assemble release package
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          version="$(grep -oP 'VersionString = "\K[^"]+' LabFusion/src/Mod.cs | head -n 1)"
+          if [ -z "$version" ]; then
+            echo "Could not read the Fusion version from LabFusion/src/Mod.cs"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+          stage="release/Fusion-$version"
+          mkdir -p "$stage/Mods" "$stage/Plugins" "$stage/SupportModules" "$stage/ModIO" "$stage/Thunderstore"
+
+          dll_artifacts="artifacts/LabFusion-DLL-$CONFIGURATION"
+          for file in LabFusion.dll LabFusionUpdater.dll; do
+            if [ ! -s "$dll_artifacts/$file" ]; then
+              echo "Missing DLL artifact: $dll_artifacts/$file"
+              exit 1
+            fi
+          done
+          cp "$dll_artifacts/LabFusion.dll" "$stage/Mods/LabFusion.dll"
+          cp "$dll_artifacts/LabFusionUpdater.dll" "$stage/Plugins/LabFusionUpdater.dll"
+          cp "$dll_artifacts"/*Support.dll "$stage/SupportModules/"
+
+          cp Staging/Thunderstore/* "$stage/Thunderstore/"
+          cp Staging/GitHub/Fusion_SDK.unitypackage "$stage/Fusion_SDK.unitypackage"
+          cp .github/release-docs/README.md "$stage/README.md"
+          cp .github/release-docs/ModIO-README.md "$stage/ModIO/README.md"
+
+          for target in StandaloneWindows64 Android; do
+            for pallet in Lakatrazz.FusionContent Lakatrazz.FusionCosmetics; do
+              source="artifacts/Fusion-Pallets-$target/$pallet"
+              if [ ! -d "$source" ]; then
+                echo "Missing packed pallet: $source"
+                exit 1
+              fi
+              if [ ! -s "$source/$pallet.pallet.json" ]; then
+                echo "Missing or empty $source/$pallet.pallet.json"
+                exit 1
+              fi
+              mkdir -p "$stage/ModIO/$target"
+              cp -R "$source" "$stage/ModIO/$target/"
+            done
+          done
+
+          # The native libraries must be inside the built Fusion Content pallet.
+          for resource in \
+            "StandaloneWindows64/Lakatrazz.FusionContent/_Fusion/FusionResources/Steam/lib/x86_64/steam_api64.dll" \
+            "StandaloneWindows64/Lakatrazz.FusionContent/_Fusion/FusionResources/Epic/lib/x86_64/EOSSDK-Win64-Shipping.dll" \
+            "Android/Lakatrazz.FusionContent/_Fusion/FusionResources/Epic/lib/arm64/libEOSSDK.so" \
+            "Android/Lakatrazz.FusionContent/_Fusion/FusionResources/Epic/dex/classes.dex"; do
+            if [ ! -s "$stage/ModIO/$resource" ]; then
+              echo "Missing native library in Fusion Content pallet: $resource"
+              exit 1
+            fi
+          done
+
+          (cd release && zip -r -q "../Fusion-$version-release.zip" "Fusion-$version")
+          ls -l "Fusion-$version-release.zip"
+          unzip -l "Fusion-$version-release.zip" | tail -n 30
+
+      - name: Upload release.zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fusion-Release
+          path: Fusion-${{ env.VERSION }}-release.zip
+          if-no-files-found: error
+
+      - name: Attach release.zip to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Fusion-${{ env.VERSION }}-release.zip

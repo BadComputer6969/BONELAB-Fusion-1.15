@@ -17,6 +17,8 @@ name: Build LabFusion DLL
 #                      downloading BONELAB_REFS_URL, if the host needs one.
 #
 # Do not commit the reference assemblies to this public repository.
+#
+# Can be started on its own (Run workflow) or called by release.yml.
 
 on:
   workflow_dispatch:
@@ -27,6 +29,13 @@ on:
         options:
           - Release
           - Debug
+        default: Release
+  workflow_call:
+    inputs:
+      configuration:
+        description: Build configuration
+        type: string
+        required: false
         default: Release
 
 permissions:

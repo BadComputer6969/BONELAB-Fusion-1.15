@@ -6,15 +6,17 @@ name: Build Fusion Content + Cosmetics pallets
 # Output lands in LabFusion/FusionBundles/BuiltPallets/<platform>/ and is
 # uploaded as one artefact per platform.
 #
+# Can be started on its own (Run workflow) or called by release.yml.
+#
 # Runs on a SELF-HOSTED Windows runner so it uses the Unity licence
 # already activated on that machine - no Unity secrets needed.
 # Runner requirements:
 #   - GitHub Actions self-hosted runner registered for this repository
 #     (Settings > Actions > Runners > New self-hosted runner), running
 #     when you start this workflow. Default labels are enough.
-#   - Unity 2021.3.16f1 installed via Unity Hub with a licence activated,
-#     including the Android Build Support module (with Android SDK & NDK
-#     Tools and OpenJDK) and Windows Build Support (IL2CPP).
+#   - Unity 2021.3.16f1 installed via Unity Hub with a licence activated.
+#     For the Android (Quest) pallet, install the Android Build Support
+#     module (with Android SDK & NDK Tools and OpenJDK).
 #   - Unity editor path: auto-detected at the default Hub location
 #     C:\Program Files\Unity\Hub\Editor\2021.3.16f1\Editor\Unity.exe
 #     If yours is elsewhere, set a repository variable UNITY_PATH
@@ -23,6 +25,7 @@ name: Build Fusion Content + Cosmetics pallets
 
 on:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -42,13 +45,22 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
-          lfs: true
           # Keep the Unity Library folder between runs on this machine so
           # repeat packs do not reimport the whole project.
           clean: false
 
+      - name: Remove old packed pallets
+        shell: powershell
+        env:
+          TARGET_PLATFORM: ${{ matrix.targetPlatform }}
+        run: |
+          $targetDir = Join-Path $env:GITHUB_WORKSPACE "LabFusion\FusionBundles\BuiltPallets\$env:TARGET_PLATFORM"
+          if (Test-Path $targetDir) {
+            Remove-Item -Recurse -Force $targetDir
+          }
+
       - name: Pack Fusion Content + Fusion Cosmetics
-        shell: pwsh
+        shell: powershell
         env:
           UNITY_PATH: ${{ vars.UNITY_PATH }}
           TARGET_PLATFORM: ${{ matrix.targetPlatform }}
@@ -66,6 +78,7 @@ jobs:
           Write-Host "Packing pallets for $env:TARGET_PLATFORM with $unity"
           & $unity -batchmode -nographics `
             -projectPath $projectPath `
+            -buildTarget $env:TARGET_PLATFORM `
             -executeMethod LabFusion.Build.FusionPalletBuild.PackAll `
             -fusionBuildTarget $env:TARGET_PLATFORM `
             -logFile $logPath
@@ -80,19 +93,43 @@ jobs:
           }
 
       - name: Check packed pallets exist
-        shell: pwsh
+        shell: powershell
         env:
           TARGET_PLATFORM: ${{ matrix.targetPlatform }}
         run: |
           $base = Join-Path $env:GITHUB_WORKSPACE "LabFusion\FusionBundles\BuiltPallets\$env:TARGET_PLATFORM"
-          foreach ($pallet in @("Lakatrazz.FusionContent", "Lakatrazz.FusionCosmetics")) {
-            $folder = Join-Path $base $pallet
-            if (-not (Test-Path $folder)) {
-              Write-Error "Packed pallet not found: $folder"
+          $required = @(
+            "Lakatrazz.FusionContent\Lakatrazz.FusionContent.pallet.json",
+            "Lakatrazz.FusionCosmetics\Lakatrazz.FusionCosmetics.pallet.json"
+          )
+          if ($env:TARGET_PLATFORM -eq "StandaloneWindows64") {
+            $required += "Lakatrazz.FusionContent\_Fusion\FusionResources\Steam\lib\x86_64\steam_api64.dll"
+            $required += "Lakatrazz.FusionContent\_Fusion\FusionResources\Epic\lib\x86_64\EOSSDK-Win64-Shipping.dll"
+          } else {
+            $required += "Lakatrazz.FusionContent\_Fusion\FusionResources\Epic\lib\arm64\libEOSSDK.so"
+            $required += "Lakatrazz.FusionContent\_Fusion\FusionResources\Epic\dex\classes.dex"
+          }
+          foreach ($relative in $required) {
+            $file = Join-Path $base $relative
+            if (-not (Test-Path $file) -or (Get-Item $file).Length -eq 0) {
+              Write-Error "Missing or empty packed file: $file"
               exit 1
             }
-            Write-Host $folder
-            Get-ChildItem $folder -Recurse -File | Select-Object -First 50 -ExpandProperty FullName
+            Write-Host "OK $file"
+          }
+          foreach ($pallet in @("Lakatrazz.FusionContent", "Lakatrazz.FusionCosmetics")) {
+            $folder = Join-Path $base $pallet
+            $catalogs = @(Get-ChildItem $folder -Filter "catalog*.json" -File -ErrorAction SilentlyContinue)
+            if ($catalogs.Count -eq 0) {
+              Write-Error "Missing catalog file in $folder"
+              exit 1
+            }
+            $bundles = @(Get-ChildItem $folder -Filter "*.bundle" -File -Recurse -ErrorAction SilentlyContinue)
+            if ($bundles.Count -eq 0) {
+              Write-Error "Missing asset bundles in $folder"
+              exit 1
+            }
+            Write-Host "$pallet : $($bundles.Count) bundle(s), catalog $($catalogs[0].Name)"
           }
 
       - name: Upload pallets artefact
